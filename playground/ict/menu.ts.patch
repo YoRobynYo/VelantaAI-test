@@ -1,0 +1,93 @@
+--- a/playground/ict/menu.ts	2026-12-14 12:44:16.519874619 +0000
++++ b/playground/ict/menu.ts	2026-12-14 12:44:16.519942040 +0000
+@@ -3,10 +3,12 @@
+ import { textOf } from "../../src/core/i18n/text";
+ import { registerWidgetAction } from "../../src/plugin";
+ import { registerIctBase, ICT_BASE_TYPE } from "./base";
++import { registerIct1, ICT_1_TYPE } from "./ict-1/overlay";
+ 
+ const ictMenuItems = (
+   i18n: Parameters<typeof textOf>[0],
+   ictBaseActive: boolean,
++  ict1Active: boolean,
+ ): MenuItemDescriptor[] => {
+   const unavailable = textOf(
+     i18n,
+@@ -19,7 +21,12 @@
+       toggle: true,
+       checked: ictBaseActive,
+     },
+-    { id: "ict-1", label: textOf(i18n, msg("playground.ictMenu.ict1", "ICT 1")), disabled: true, title: unavailable },
++    {
++      id: ICT_1_TYPE,
++      label: textOf(i18n, msg("playground.ictMenu.ict1", "ICT 1 — Neon Swings")),
++      toggle: true,
++      checked: ict1Active,
++    },
+     { id: "ict-2", label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT 2")), disabled: true, title: unavailable },
+     { id: "ict-4", label: textOf(i18n, msg("playground.ictMenu.ict4", "ICT 4")), disabled: true, title: unavailable },
+   ];
+@@ -27,6 +34,7 @@
+ 
+ export function registerIctMenu(): () => void {
+   const unregisterIctBase = registerIctBase();
++  const unregisterIct1 = registerIct1();
+   const menus = new Map<HTMLButtonElement, DropdownMenu>();
+   const unregisterAction = registerWidgetAction({
+     id: "velanta.ict-menu",
+@@ -41,6 +49,8 @@
+       if (!trigger) return;
+ 
+       let menu = menus.get(trigger);
++      const isIct1Active = (): boolean =>
++        ctx.chart.presentNativeIndicators().includes(ICT_1_TYPE);
+       const isIctBaseActive = (): boolean =>
+         ctx.chart.presentNativeIndicators().includes(ICT_BASE_TYPE);
+       const toggleIctBase = (): void => {
+@@ -52,7 +62,19 @@
+         } else {
+           ctx.addNativeIndicator(ICT_BASE_TYPE);
+         }
+-        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive()));
++        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active()));
++      };
++
++      const toggleIct1 = (): void => {
++        if (isIct1Active()) {
++          ctx.chart
++            .indicators()
++            .find((indicator) => indicator.nativeType === ICT_1_TYPE)
++            ?.remove();
++        } else {
++          ctx.addNativeIndicator(ICT_1_TYPE);
++        }
++        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active()));
+       };
+ 
+       if (!menu) {
+@@ -60,14 +82,15 @@
+           trigger,
+           host: ctx.host,
+           i18n: ctx.i18n,
+-          items: ictMenuItems(ctx.i18n, isIctBaseActive()),
++          items: ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active()),
+           onSelect: (id) => {
+             if (id === ICT_BASE_TYPE) toggleIctBase();
++            if (id === ICT_1_TYPE) toggleIct1();
+           },
+         });
+         menus.set(trigger, menu);
+       } else {
+-        menu.setItems(ictMenuItems(ctx.i18n, isIctBaseActive()));
++        menu.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active()));
+       }
+       menu.open();
+     },
+@@ -79,6 +102,7 @@
+     registered = false;
+     unregisterAction();
+     unregisterIctBase();
++    unregisterIct1();
+     for (const menu of menus.values()) menu.destroy();
+     menus.clear();
+   };

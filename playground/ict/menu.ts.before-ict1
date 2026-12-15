@@ -1,0 +1,85 @@
+import { DropdownMenu, type MenuItemDescriptor } from "@luxalgo/vela-ui/dropdown-menu";
+import { msg } from "../../src/core/i18n/message";
+import { textOf } from "../../src/core/i18n/text";
+import { registerWidgetAction } from "../../src/plugin";
+import { registerIctBase, ICT_BASE_TYPE } from "./base";
+
+const ictMenuItems = (
+  i18n: Parameters<typeof textOf>[0],
+  ictBaseActive: boolean,
+): MenuItemDescriptor[] => {
+  const unavailable = textOf(
+    i18n,
+    msg("playground.ictMenu.unavailable", "Not yet integrated in this chart-core test build."),
+  );
+  return [
+    {
+      id: ICT_BASE_TYPE,
+      label: textOf(i18n, msg("playground.ictMenu.base", "ICT Base")),
+      toggle: true,
+      checked: ictBaseActive,
+    },
+    { id: "ict-1", label: textOf(i18n, msg("playground.ictMenu.ict1", "ICT 1")), disabled: true, title: unavailable },
+    { id: "ict-2", label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT 2")), disabled: true, title: unavailable },
+    { id: "ict-4", label: textOf(i18n, msg("playground.ictMenu.ict4", "ICT 4")), disabled: true, title: unavailable },
+  ];
+};
+
+export function registerIctMenu(): () => void {
+  const unregisterIctBase = registerIctBase();
+  const menus = new Map<HTMLButtonElement, DropdownMenu>();
+  const unregisterAction = registerWidgetAction({
+    id: "velanta.ict-menu",
+    target: "topbar",
+    align: "left",
+    order: 10,
+    label: msg("playground.ictMenu.label", "ICT"),
+    run(ctx) {
+      const trigger = ctx.host.querySelector<HTMLButtonElement>(
+        '[data-action-id="velanta.ict-menu"]',
+      );
+      if (!trigger) return;
+
+      let menu = menus.get(trigger);
+      const isIctBaseActive = (): boolean =>
+        ctx.chart.presentNativeIndicators().includes(ICT_BASE_TYPE);
+      const toggleIctBase = (): void => {
+        if (isIctBaseActive()) {
+          ctx.chart
+            .indicators()
+            .find((indicator) => indicator.nativeType === ICT_BASE_TYPE)
+            ?.remove();
+        } else {
+          ctx.addNativeIndicator(ICT_BASE_TYPE);
+        }
+        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive()));
+      };
+
+      if (!menu) {
+        menu = new DropdownMenu({
+          trigger,
+          host: ctx.host,
+          i18n: ctx.i18n,
+          items: ictMenuItems(ctx.i18n, isIctBaseActive()),
+          onSelect: (id) => {
+            if (id === ICT_BASE_TYPE) toggleIctBase();
+          },
+        });
+        menus.set(trigger, menu);
+      } else {
+        menu.setItems(ictMenuItems(ctx.i18n, isIctBaseActive()));
+      }
+      menu.open();
+    },
+  });
+
+  let registered = true;
+  return () => {
+    if (!registered) return;
+    registered = false;
+    unregisterAction();
+    unregisterIctBase();
+    for (const menu of menus.values()) menu.destroy();
+    menus.clear();
+  };
+}
