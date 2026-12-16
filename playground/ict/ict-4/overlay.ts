@@ -45,6 +45,26 @@ function candleData(args: RendererLayerArgs): Ict4Bar[] {
   }));
 }
 
+function displayLabel(pattern: Ict4Pattern): string[] {
+  switch (pattern.name) {
+    case "Bullish Engulfing":
+    case "Bearish Engulfing":
+      return ["Engulfing"];
+    case "Morning Star":
+      return ["Morning", "Star"];
+    case "Evening Star":
+      return ["Evening", "Star"];
+    case "Hanging Man":
+      return ["Hanging", "Man"];
+    case "Shooting Star":
+      return ["Shooting", "Star"];
+    case "Spinning Top":
+      return ["S/Top"];
+    default:
+      return [pattern.name];
+  }
+}
+
 function drawLabel(
   context: CanvasRenderingContext2D,
   pattern: Ict4Pattern,
@@ -52,11 +72,13 @@ function drawLabel(
   y: number,
 ): void {
   const color = COLORS[pattern.direction];
+  const lines = displayLabel(pattern);
   context.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
   context.textAlign = "center";
   context.textBaseline = "middle";
-  const width = Math.max(42, context.measureText(pattern.name).width + 12);
-  const height = 18;
+  const width = Math.max(42, ...lines.map((line) => context.measureText(line).width + 12));
+  const lineHeight = 13;
+  const height = lines.length * lineHeight + 7;
   context.fillStyle = "rgba(8, 12, 18, 0.92)";
   context.strokeStyle = color;
   context.lineWidth = 1;
@@ -65,7 +87,10 @@ function drawLabel(
   context.fill();
   context.stroke();
   context.fillStyle = color;
-  context.fillText(pattern.name, x, y + 0.5);
+  const firstLineY = y - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, index) => {
+    context.fillText(line, x, firstLineY + index * lineHeight);
+  });
 }
 
 function drawHighlight(
@@ -126,7 +151,7 @@ class Ict4Layer implements RendererLayerInstance {
       let lane = 0;
       while (lane < lanes.length && lanes[lane] !== undefined && Math.abs(x - lanes[lane]!) < 78) lane += 1;
       lanes[lane] = x;
-      const y = Math.max(args.bounds.top + 12, highY - 18 - lane * 20);
+      const y = Math.max(args.bounds.top + 18, highY - 22 - lane * 28);
       drawLabel(context, pattern, x, y);
     }
     context.restore();
