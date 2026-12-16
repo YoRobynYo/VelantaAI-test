@@ -15,9 +15,7 @@ export type Ict4PatternName =
   | "Marubozu"
   | "Hammer"
   | "Hanging Man"
-  | "Shooting Star"
-  | "Doji"
-  | "Spinning Top";
+  | "Shooting Star";
 
 export type Ict4Direction = "bullish" | "bearish" | "neutral";
 
@@ -32,16 +30,12 @@ export interface Ict4Pattern {
 export interface Ict4Settings {
   showLabels: boolean;
   highlightCandles: boolean;
-  dojiBodyPercent: number;
-  spinningTopBodyPercent: number;
   useTrendFilter: boolean;
 }
 
 export const DEFAULT_ICT4_SETTINGS: Ict4Settings = {
   showLabels: true,
   highlightCandles: false,
-  dojiBodyPercent: 10,
-  spinningTopBodyPercent: 35,
   useTrendFilter: false,
 };
 
@@ -67,11 +61,6 @@ function bullish(bar: Ict4Bar): boolean {
 
 function bearish(bar: Ict4Bar): boolean {
   return bar.close < bar.open;
-}
-
-function smallBody(bar: Ict4Bar, maxPercent: number): boolean {
-  const r = range(bar);
-  return r > 0 && body(bar) / r <= maxPercent / 100;
 }
 
 function risingBefore(bars: readonly Ict4Bar[], index: number): boolean {
@@ -109,8 +98,6 @@ export function settingsFromInputs(inputs: Record<string, boolean | number | str
   return {
     showLabels: typeof inputs.showLabels === "boolean" ? inputs.showLabels : DEFAULT_ICT4_SETTINGS.showLabels,
     highlightCandles: typeof inputs.highlightCandles === "boolean" ? inputs.highlightCandles : DEFAULT_ICT4_SETTINGS.highlightCandles,
-    dojiBodyPercent: typeof inputs.dojiBodyPercent === "number" ? inputs.dojiBodyPercent : DEFAULT_ICT4_SETTINGS.dojiBodyPercent,
-    spinningTopBodyPercent: typeof inputs.spinningTopBodyPercent === "number" ? inputs.spinningTopBodyPercent : DEFAULT_ICT4_SETTINGS.spinningTopBodyPercent,
     useTrendFilter: typeof inputs.useTrendFilter === "boolean" ? inputs.useTrendFilter : DEFAULT_ICT4_SETTINGS.useTrendFilter,
   };
 }
@@ -172,12 +159,6 @@ export function detectIct4Patterns(
     else if (shootingShape && upContext) addPattern(patterns, bars, i, "Shooting Star");
     else if (hammerShape && upContext) addPattern(patterns, bars, i, "Hanging Man");
 
-    const bodyPercent = (b / r) * 100;
-    if (bodyPercent <= settings.dojiBodyPercent) {
-      addPattern(patterns, bars, i, "Doji");
-    } else if (bodyPercent <= settings.spinningTopBodyPercent && upper >= b * 0.5 && lower >= b * 0.5) {
-      addPattern(patterns, bars, i, "Spinning Top");
-    }
   }
   return patterns;
 }

@@ -58,8 +58,6 @@ function displayLabel(pattern: Ict4Pattern): string[] {
       return ["Hanging", "Man"];
     case "Shooting Star":
       return ["Shooting", "Star"];
-    case "Spinning Top":
-      return ["S/Top"];
     default:
       return [pattern.name];
   }
@@ -179,26 +177,6 @@ const INPUTS = [
     group: "Style",
   },
   {
-    key: "dojiBodyPercent",
-    title: "Doji Body % of Range",
-    type: "float",
-    defval: DEFAULT_ICT4_SETTINGS.dojiBodyPercent,
-    min: 1,
-    max: 25,
-    step: 1,
-    group: "Detection",
-  },
-  {
-    key: "spinningTopBodyPercent",
-    title: "Spinning Top Body % of Range",
-    type: "float",
-    defval: DEFAULT_ICT4_SETTINGS.spinningTopBodyPercent,
-    min: 10,
-    max: 60,
-    step: 1,
-    group: "Detection",
-  },
-  {
     key: "useTrendFilter",
     title: "Use Trend Context",
     type: "bool",
@@ -220,8 +198,6 @@ const descriptor: NativeIndicatorDescriptor = {
   defaultInputs: () => ({
     showLabels: DEFAULT_ICT4_SETTINGS.showLabels,
     highlightCandles: DEFAULT_ICT4_SETTINGS.highlightCandles,
-    dojiBodyPercent: DEFAULT_ICT4_SETTINGS.dojiBodyPercent,
-    spinningTopBodyPercent: DEFAULT_ICT4_SETTINGS.spinningTopBodyPercent,
     useTrendFilter: DEFAULT_ICT4_SETTINGS.useTrendFilter,
   }),
   create: () => new Ict4Indicator(),

@@ -62,18 +62,11 @@ describe("ICT 4 candle patterns", () => {
     ]);
   });
 
-  it("detects doji and spinning top", () => {
-    expect(names([
-      bar(100, 105, 95, 100.5),
-      bar(100, 106, 94, 102),
-    ])).toEqual(["Doji", "Spinning Top"]);
-  });
-
   it("preserves defaults and accepts input overrides", () => {
     expect(settingsFromInputs({})).toEqual(DEFAULT_ICT4_SETTINGS);
-    expect(settingsFromInputs({ showLabels: false, dojiBodyPercent: 5 })).toMatchObject({
+    expect(settingsFromInputs({ showLabels: false, useTrendFilter: true })).toMatchObject({
       showLabels: false,
-      dojiBodyPercent: 5,
+      useTrendFilter: true,
     });
   });
 });
