@@ -7,13 +7,16 @@ import { registerIct1, ICT_1_TYPE } from "./ict-1/overlay";
 import { registerIct3, ICT_3_TYPE } from "./ict-3/overlay";
 import { registerIct2, ICT_2_TYPE } from "./ict-2/overlay";
 
-const ictMenuItems = (
+export const buildIctMenuItems = (
   i18n: Parameters<typeof textOf>[0],
-  ictBaseActive: boolean,
-  ict1Active: boolean,
-  ict3Active: boolean,
-  ict2Active: boolean,
+  active: {
+    ictBaseActive: boolean;
+    ict1Active: boolean;
+    ict2Active: boolean;
+    ict3Active: boolean;
+  },
 ): MenuItemDescriptor[] => {
+  const { ictBaseActive, ict1Active, ict2Active, ict3Active } = active;
   const unavailable = textOf(
     i18n,
     msg("playground.ictMenu.unavailable", "Not yet integrated in this chart-core test build."),
@@ -31,12 +34,17 @@ const ictMenuItems = (
       toggle: true,
       checked: ict1Active,
     },
-    { id: ICT_3_TYPE, label: textOf(i18n, msg("playground.ictMenu.ict3", "ICT 3 — ORB & Targets")), toggle: true, checked: ict3Active },
     {
       id: ICT_2_TYPE,
       label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT 2 — Opening Range Trial")),
       toggle: true,
       checked: ict2Active,
+    },
+    {
+      id: ICT_3_TYPE,
+      label: textOf(i18n, msg("playground.ictMenu.ict3", "ICT 3 — ORB & Targets")),
+      toggle: true,
+      checked: ict3Active,
     },
     { id: "ict-4", label: textOf(i18n, msg("playground.ictMenu.ict4", "ICT 4")), disabled: true, title: unavailable },
   ];
@@ -69,6 +77,14 @@ export function registerIctMenu(): () => void {
         ctx.chart.presentNativeIndicators().includes(ICT_2_TYPE);
       const isIctBaseActive = (): boolean =>
         ctx.chart.presentNativeIndicators().includes(ICT_BASE_TYPE);
+      const menuItems = (): MenuItemDescriptor[] =>
+        buildIctMenuItems(ctx.i18n, {
+          ictBaseActive: isIctBaseActive(),
+          ict1Active: isIct1Active(),
+          ict2Active: isIct2Active(),
+          ict3Active: isIct3Active(),
+        });
+
       const toggleIctBase = (): void => {
         if (isIctBaseActive()) {
           ctx.chart
@@ -78,7 +94,7 @@ export function registerIctMenu(): () => void {
         } else {
           ctx.addNativeIndicator(ICT_BASE_TYPE);
         }
-        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct2Active()));
+        menu?.setItems(menuItems());
       };
 
       const toggleIct3 = (): void => {
@@ -87,7 +103,7 @@ export function registerIctMenu(): () => void {
         } else {
           ctx.addNativeIndicator(ICT_3_TYPE);
         }
-        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct3Active()));
+        menu?.setItems(menuItems());
       };
 
       const toggleIct2 = (): void => {
@@ -99,7 +115,7 @@ export function registerIctMenu(): () => void {
         } else {
           ctx.addNativeIndicator(ICT_2_TYPE);
         }
-        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct2Active()));
+        menu?.setItems(menuItems());
       };
 
       const toggleIct1 = (): void => {
@@ -111,7 +127,7 @@ export function registerIctMenu(): () => void {
         } else {
           ctx.addNativeIndicator(ICT_1_TYPE);
         }
-        menu?.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct2Active()));
+        menu?.setItems(menuItems());
       };
 
       if (!menu) {
@@ -119,17 +135,17 @@ export function registerIctMenu(): () => void {
           trigger,
           host: ctx.host,
           i18n: ctx.i18n,
-          items: ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct2Active()),
+          items: menuItems(),
           onSelect: (id) => {
             if (id === ICT_BASE_TYPE) toggleIctBase();
-          if (id === ICT_3_TYPE) toggleIct3();
+            if (id === ICT_3_TYPE) toggleIct3();
             if (id === ICT_1_TYPE) toggleIct1();
             if (id === ICT_2_TYPE) toggleIct2();
           },
         });
         menus.set(trigger, menu);
       } else {
-        menu.setItems(ictMenuItems(ctx.i18n, isIctBaseActive(), isIct1Active(), isIct2Active()));
+        menu.setItems(menuItems());
       }
       menu.open();
     },

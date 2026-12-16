@@ -7,8 +7,8 @@ export interface Ict2Bar {
   volume?: number;
 }
 
-export type Ict2EventKind = "P" | "B" | "R" | "C";
-export type Ict2Side = "bullish" | "bearish" | "neutral";
+export type Ict2EventKind = "B" | "R" | "C";
+export type Ict2Side = "bullish" | "bearish";
 
 export interface Ict2Event {
   index: number;
@@ -17,25 +17,63 @@ export interface Ict2Event {
   price: number;
 }
 
+export interface Ict2Settings {
+  showHistory: boolean;
+  showSignals: boolean;
+  showPreviousDayLevels: boolean;
+  rangeMinutes: number;
+}
+
+export const DEFAULT_ICT2_SETTINGS: Readonly<Ict2Settings> = {
+  showHistory: true,
+  showSignals: true,
+  showPreviousDayLevels: true,
+  rangeMinutes: 15,
+};
+
 export interface Ict2Range {
   date: string;
-  preparationIndex: number;
+  startTime: number;
+  rangeEndTime: number;
   startIndex: number;
+  rangeEndIndex: number;
   endIndex: number;
   high: number;
   low: number;
+  previousDayHigh?: number;
+  previousDayLow?: number;
   events: Ict2Event[];
 }
 
-const NEW_YORK = "America/New_York";
-const PREPARE_START = 13 * 60 + 10;
-const RANGE_START = 13 * 60 + 20;
-const RANGE_END = 13 * 60 + 30;
-const SESSION_END = 13 * 60 + 50;
+interface LondonParts {
+  date: string;
+  minute: number;
+  weekday: number;
+}
 
-function newYorkParts(time: number): { date: string; weekday: number; minute: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: NEW_YORK,
+interface SessionAccumulator {
+  date: string;
+  startTime: number;
+  rangeEndTime: number;
+  startIndex: number;
+  rangeEndIndex: number;
+  endIndex: number;
+  high: number;
+  low: number;
+  dayHigh: number;
+  dayLow: number;
+  indexes: number[];
+}
+
+const LONDON_TIME_ZONE = "Europe/London";
+const SESSION_START_MINUTE = 7 * 60;
+const SESSION_END_MINUTE = 22 * 60;
+const SIGNAL_START_MINUTE = 13 * 60 + 20;
+const SIGNAL_END_MINUTE = 13 * 60 + 50;
+
+function makeLondonFormatter(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: LONDON_TIME_ZONE,
     weekday: "short",
     year: "numeric",
     month: "2-digit",
@@ -43,14 +81,21 @@ function newYorkParts(time: number): { date: string; weekday: number; minute: nu
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(new Date(time));
-  const value = (type: string): string => parts.find((part) => part.type === type)?.value ?? "";
+  });
+}
+
+function londonParts(timestamp: number, formatter: Intl.DateTimeFormat): LondonParts {
+  const parts = formatter.formatToParts(new Date(timestamp));
+  const value = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((part) => part.type === type)?.value ?? "";
   const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const weekday = weekdays.indexOf(value("weekday"));
+  const year = value("year");
+  const month = value("month");
+  const day = value("day");
   return {
-    date: `${value("year")}-${value("month")}-${value("day")}`,
-    weekday,
+    date: `${year}-${month}-${day}`,
     minute: Number(value("hour")) * 60 + Number(value("minute")),
+    weekday: weekdays.indexOf(value("weekday")),
   };
 }
 
@@ -58,90 +103,152 @@ function isWeekday(weekday: number): boolean {
   return weekday >= 1 && weekday <= 5;
 }
 
-/**
- * Builds one simple trial setup per weekday: prepare, 10-minute range, then
- * break → retest → confirmation through the end of the 13:20–13:50 NY window.
- */
-export function calculateIct2(bars: readonly Ict2Bar[]): Ict2Range[] {
-  const byDate = new Map<string, number[]>();
-  bars.forEach((bar, index) => {
-    const parts = newYorkParts(bar.time);
-    if (!isWeekday(parts.weekday)) return;
-    if (parts.minute < PREPARE_START || parts.minute >= SESSION_END) return;
-    const indexes = byDate.get(parts.date) ?? [];
-    indexes.push(index);
-    byDate.set(parts.date, indexes);
+function finiteBar(bar: Ict2Bar | undefined): bar is Ict2Bar {
+  return bar !== undefined && Number.isFinite(bar.time) && Number.isFinite(bar.high) &&
+    Number.isFinite(bar.low) && Number.isFinite(bar.close);
+}
+
+function isInSession(minute: number): boolean {
+  return minute >= SESSION_START_MINUTE && minute < SESSION_END_MINUTE;
+}
+
+function makeSignals(bars: readonly Ict2Bar[], session: SessionAccumulator): Ict2Event[] {
+  const events: Ict2Event[] = [];
+  const formatter = makeLondonFormatter();
+  const trackingIndexes = session.indexes.filter((index) => {
+    const minute = londonParts(bars[index]!.time, formatter).minute;
+    return minute >= SIGNAL_START_MINUTE && minute < SIGNAL_END_MINUTE &&
+      bars[index]!.time >= session.rangeEndTime;
   });
 
-  const ranges: Ict2Range[] = [];
-  for (const [date, indexes] of byDate) {
-    const preparationIndex = indexes.find((index) => {
-      const minute = newYorkParts(bars[index].time).minute;
-      return minute >= PREPARE_START && minute < RANGE_START;
-    });
-    const rangeIndexes = indexes.filter((index) => {
-      const minute = newYorkParts(bars[index].time).minute;
-      return minute >= RANGE_START && minute < RANGE_END;
-    });
-    if (preparationIndex === undefined || rangeIndexes.length === 0) continue;
+  let side: Ict2Side | undefined;
+  let breakIndex = -1;
+  let retestIndex = -1;
+  let complete = false;
 
-    const high = Math.max(...rangeIndexes.map((index) => bars[index].high));
-    const low = Math.min(...rangeIndexes.map((index) => bars[index].low));
-    const events: Ict2Event[] = [{
-      index: preparationIndex,
-      kind: "P",
-      side: "neutral",
-      price: bars[preparationIndex].high,
-    }];
-    const trackingIndexes = indexes.filter((index) => {
-      const minute = newYorkParts(bars[index].time).minute;
-      return minute >= RANGE_END && minute < SESSION_END;
-    });
+  for (const index of trackingIndexes) {
+    const bar = bars[index];
+    if (!bar || complete) continue;
 
-    let breakSide: Ict2Side | undefined;
-    let breakIndex = -1;
-    let level = 0;
-    let retestIndex = -1;
-    for (const index of trackingIndexes) {
-      const bar = bars[index];
-      if (!breakSide) {
-        if (bar.close > high) {
-          breakSide = "bullish";
-          level = high;
-          breakIndex = index;
-          events.push({ index, kind: "B", side: breakSide, price: bar.close });
-        } else if (bar.close < low) {
-          breakSide = "bearish";
-          level = low;
-          breakIndex = index;
-          events.push({ index, kind: "B", side: breakSide, price: bar.close });
-        }
-        continue;
+    if (!side) {
+      if (bar.close > session.high) {
+        side = "bullish";
+        breakIndex = index;
+        events.push({ index, kind: "B", side, price: bar.close });
+      } else if (bar.close < session.low) {
+        side = "bearish";
+        breakIndex = index;
+        events.push({ index, kind: "B", side, price: bar.close });
       }
-      if (retestIndex < 0) {
-        const touched = bar.low <= level && bar.high >= level;
-        if (index > breakIndex && touched) {
-          retestIndex = index;
-          events.push({ index, kind: "R", side: breakSide, price: level });
-        }
-        continue;
-      }
-      const confirmed = breakSide === "bullish" ? bar.close > level : bar.close < level;
-      if (index > retestIndex && confirmed) {
-        events.push({ index, kind: "C", side: breakSide, price: bar.close });
-        break;
-      }
+      continue;
     }
 
-    ranges.push({
-      date,
-      preparationIndex,
-      startIndex: rangeIndexes[0],
-      endIndex: rangeIndexes[rangeIndexes.length - 1],
-      high,
-      low,
+    const level = side === "bullish" ? session.high : session.low;
+    if (retestIndex < 0) {
+      const touched = bar.low <= level && bar.high >= level;
+      const held = side === "bullish" ? bar.close >= level : bar.close <= level;
+      if (index > breakIndex && touched && held) {
+        retestIndex = index;
+        events.push({ index, kind: "R", side, price: level });
+      } else if ((side === "bullish" && bar.close < level) ||
+        (side === "bearish" && bar.close > level)) {
+        // A close back inside the range invalidates this attempt; wait for a
+        // fresh breakout rather than accepting a late retest of a failed one.
+        side = undefined;
+        breakIndex = -1;
+        retestIndex = -1;
+      }
+      continue;
+    }
+
+    const confirmed = side === "bullish" ? bar.close > level : bar.close < level;
+    if (index > retestIndex && confirmed) {
+      events.push({ index, kind: "C", side, price: bar.close });
+      complete = true;
+    } else if ((side === "bullish" && bar.close < level) ||
+      (side === "bearish" && bar.close > level)) {
+      // The retest failed to hold the broken level; wait for a fresh breakout.
+      side = undefined;
+      breakIndex = -1;
+      retestIndex = -1;
+    }
+  }
+
+  return events;
+}
+
+/**
+ * Build ICT 2 sessions on the same 07:00–22:00 London clock as ICT 3.
+ * The opening range defaults to the first 15 minutes. Break/retest/confirmation
+ * events are evaluated only from 13:20 through 13:50 London time.
+ */
+export function calculateIct2(
+  bars: readonly Ict2Bar[],
+  partialSettings: Partial<Ict2Settings> = {},
+): Ict2Range[] {
+  const settings = { ...DEFAULT_ICT2_SETTINGS, ...partialSettings };
+  const rangeMinutes = Math.max(1, Math.floor(settings.rangeMinutes));
+  const formatter = makeLondonFormatter();
+  const sessionsByDate = new Map<string, SessionAccumulator>();
+
+  bars.forEach((bar, index) => {
+    if (!finiteBar(bar)) return;
+    const local = londonParts(bar.time, formatter);
+    if (!isWeekday(local.weekday) || !isInSession(local.minute)) return;
+
+    let session = sessionsByDate.get(local.date);
+    if (!session) {
+      const rangeEndTime = bar.time + (rangeMinutes - (local.minute - SESSION_START_MINUTE)) * 60_000;
+      session = {
+        date: local.date,
+        startTime: bar.time - (local.minute - SESSION_START_MINUTE) * 60_000,
+        rangeEndTime,
+        startIndex: index,
+        rangeEndIndex: index - 1,
+        endIndex: index,
+        high: -Infinity,
+        low: Infinity,
+        dayHigh: bar.high,
+        dayLow: bar.low,
+        indexes: [],
+      };
+      sessionsByDate.set(local.date, session);
+    }
+
+    session.endIndex = index;
+    session.dayHigh = Math.max(session.dayHigh, bar.high);
+    session.dayLow = Math.min(session.dayLow, bar.low);
+    session.indexes.push(index);
+
+    if (local.minute < SESSION_START_MINUTE + rangeMinutes) {
+      session.rangeEndIndex = index;
+      session.high = Math.max(session.high, bar.high);
+      session.low = Math.min(session.low, bar.low);
+    }
+  });
+
+  const ordered = [...sessionsByDate.values()].sort((a, b) => a.startTime - b.startTime);
+  const output: Ict2Range[] = [];
+  for (let sessionIndex = 0; sessionIndex < ordered.length; sessionIndex += 1) {
+    const session = ordered[sessionIndex];
+    const previous = ordered[sessionIndex - 1];
+    if (!session || !Number.isFinite(session.high) || !Number.isFinite(session.low) ||
+      session.rangeEndIndex < session.startIndex) continue;
+
+    const events = makeSignals(bars, session);
+    output.push({
+      date: session.date,
+      startTime: session.startTime,
+      rangeEndTime: session.rangeEndTime,
+      startIndex: session.startIndex,
+      rangeEndIndex: session.rangeEndIndex,
+      endIndex: session.endIndex,
+      high: session.high,
+      low: session.low,
+      previousDayHigh: previous?.dayHigh,
+      previousDayLow: previous?.dayLow,
       events,
     });
   }
-  return ranges;
+  return output;
 }

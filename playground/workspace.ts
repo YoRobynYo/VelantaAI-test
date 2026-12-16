@@ -12,6 +12,10 @@ import { BinanceProvider } from "../src/data/providers/binance";
 import { DemoEngine } from "./demo-engine";
 import { playgroundStorage } from "./persistence";
 import { addSampleMarks } from "./marks";
+import { registerIctMenu } from "./ict/menu";
+
+const unregisterIctMenu = registerIctMenu();
+import.meta.hot?.dispose(() => unregisterIctMenu());
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",

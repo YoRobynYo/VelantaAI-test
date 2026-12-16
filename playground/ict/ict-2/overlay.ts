@@ -11,35 +11,85 @@ import {
 } from "../../../src/plugin";
 import { msg } from "../../../src/core/i18n/message";
 import { beginPlotFrame } from "../../../src/renderers/native/core/plotDirection";
-import { calculateIct2, type Ict2Range, type Ict2Event } from "./opening-range";
+import {
+  calculateIct2,
+  DEFAULT_ICT2_SETTINGS,
+  type Ict2Bar,
+  type Ict2Event,
+  type Ict2Range,
+  type Ict2Settings,
+} from "./opening-range";
 
 export const ICT_2_TYPE = "ict-2-opening-range";
+const OR_LEVEL = "#787b86";
+const PRIOR_DAY = "#f59e0b";
+const BULLISH = "#089981";
+const BEARISH = "#f23645";
 
 interface Ict2Payload {
   enabled: true;
-  ranges: Ict2Range[];
+  settings: Ict2Settings;
 }
 
-const colors = {
-  rangeHigh: "#22c55e",
-  rangeLow: "#ef4444",
-  prepare: "#f59e0b",
-  bullish: "#22c55e",
-  bearish: "#ef4444",
-  neutral: "#f59e0b",
-};
-
-function eventColor(event: Ict2Event): string {
-  if (event.side === "bullish") return colors.bullish;
-  if (event.side === "bearish") return colors.bearish;
-  return colors.neutral;
+function candleData(args: RendererLayerArgs): Ict2Bar[] {
+  return args.bars.map((bar) => ({
+    time: bar.time,
+    open: bar.open,
+    high: bar.high,
+    low: bar.low,
+    close: bar.close,
+    volume: bar.volume,
+  }));
 }
 
-function eventLabel(kind: Ict2Event["kind"]): string {
-  if (kind === "P") return "PREP";
-  if (kind === "B") return "BRK";
-  if (kind === "R") return "RETEST";
-  return "CONF";
+function drawLine(
+  context: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): void {
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  context.stroke();
+}
+
+function drawLabel(
+  context: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+): void {
+  context.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.fillStyle = color;
+  context.fillText(text, x, y);
+}
+
+function drawMarker(
+  context: CanvasRenderingContext2D,
+  event: Ict2Event,
+  x: number,
+  y: number,
+): void {
+  const color = event.side === "bullish" ? BULLISH : BEARISH;
+  const text = event.kind === "B" ? "BRK" : event.kind === "R" ? "RETEST" : "CONF";
+  context.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const width = Math.max(28, context.measureText(text).width + 12);
+  context.fillStyle = "rgba(8, 12, 18, 0.9)";
+  context.strokeStyle = color;
+  context.lineWidth = 1;
+  context.beginPath();
+  context.roundRect(x - width / 2, y - 8, width, 16, 3);
+  context.fill();
+  context.stroke();
+  context.fillStyle = color;
+  context.fillText(text, x, y + 0.5);
 }
 
 class Ict2Layer implements RendererLayerInstance {
@@ -55,78 +105,28 @@ class Ict2Layer implements RendererLayerInstance {
     const canvas = this.canvas;
     const context = this.context;
     if (!canvas || !context) return;
+
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
-
     const payload = args.data as Ict2Payload | undefined;
     if (payload?.enabled !== true || args.bars.length === 0) return;
+
     const visible = args.coords.visibleLogicalRange();
     if (visible.to < visible.from) return;
     const from = Math.max(0, Math.floor(visible.from));
     const to = Math.min(args.bars.length - 1, Math.ceil(visible.to));
-    const ranges = payload.ranges.filter((range) =>
-      range.endIndex >= from && range.startIndex <= to,
+    const sessions = calculateIct2(candleData(args), payload.settings);
+    const currentDate = sessions[sessions.length - 1]?.date;
+    const visibleSessions = sessions.filter((session) =>
+      session.endIndex >= from && session.startIndex <= to &&
+      (payload.settings.showHistory || session.date === currentDate),
     );
-    if (ranges.length === 0) return;
+    if (visibleSessions.length === 0) return;
 
     beginPlotFrame(context, args.coords.dpr);
     context.save();
-    context.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-
-    for (const range of ranges) {
-      const start = Math.max(from, range.startIndex);
-      const end = Math.min(to, range.endIndex + 20);
-      const x1 = args.coords.logicalToX(start);
-      const x2 = args.coords.logicalToX(end);
-      const highY = args.coords.priceToY(range.high, args.scale, args.bounds);
-      const lowY = args.coords.priceToY(range.low, args.scale, args.bounds);
-
-      context.setLineDash([4, 4]);
-      context.lineWidth = 1;
-      context.strokeStyle = colors.rangeHigh;
-      context.beginPath();
-      context.moveTo(x1, highY);
-      context.lineTo(x2, highY);
-      context.stroke();
-      context.strokeStyle = colors.rangeLow;
-      context.beginPath();
-      context.moveTo(x1, lowY);
-      context.lineTo(x2, lowY);
-      context.stroke();
-      context.setLineDash([]);
-
-      const prepBar = args.bars[range.preparationIndex];
-      if (prepBar && range.preparationIndex >= from && range.preparationIndex <= to) {
-        const x = args.coords.logicalToX(range.preparationIndex);
-        context.strokeStyle = colors.prepare;
-        context.setLineDash([2, 3]);
-        context.beginPath();
-        context.moveTo(x, args.bounds.top);
-        context.lineTo(x, args.bounds.top + args.bounds.height);
-        context.stroke();
-        context.setLineDash([]);
-        drawMarker(context, "PREP", x, Math.max(args.bounds.top + 12, args.coords.priceToY(prepBar.high, args.scale, args.bounds) - 18), colors.prepare);
-      }
-
-      const laneLastX = new Map<string, number[]>();
-      for (const event of range.events) {
-        if (event.index < from || event.index > to) continue;
-        const x = args.coords.logicalToX(event.index);
-        const y = args.coords.priceToY(event.price, args.scale, args.bounds);
-        const lane = event.side === "bearish" ? "below" : "above";
-        const lanes = laneLastX.get(lane) ?? [];
-        let offset = event.side === "bearish" ? 18 : -18;
-        let laneIndex = 0;
-        while (laneIndex < lanes.length && Math.abs(x - lanes[laneIndex]) < 38) {
-          laneIndex += 1;
-        }
-        lanes[laneIndex] = x;
-        laneLastX.set(lane, lanes);
-        offset += (event.side === "bearish" ? 1 : -1) * laneIndex * 14;
-        drawMarker(context, eventLabel(event.kind), x, y + offset, eventColor(event));
-      }
+    for (const session of visibleSessions) {
+      drawSession(context, args, session, payload.settings, from, to);
     }
     context.restore();
   }
@@ -137,44 +137,180 @@ class Ict2Layer implements RendererLayerInstance {
   }
 }
 
-function drawMarker(
+function drawSession(
   context: CanvasRenderingContext2D,
-  label: string,
-  x: number,
-  y: number,
-  color: string,
+  args: RendererLayerArgs,
+  session: Ict2Range,
+  settings: Ict2Settings,
+  from: number,
+  to: number,
 ): void {
-  context.fillStyle = "rgba(8, 12, 18, 0.9)";
-  context.strokeStyle = color;
+  const boxStart = Math.max(from, session.startIndex);
+  const boxEnd = Math.min(to, session.rangeEndIndex);
+  const lineStartIndex = Math.max(from, session.rangeEndIndex);
+  const lineEndIndex = Math.min(to, session.endIndex);
+  const startX = args.coords.logicalToX(boxStart);
+  const rangeEndX = args.coords.logicalToX(Math.max(boxStart, boxEnd));
+  const lineStartX = args.coords.logicalToX(lineStartIndex);
+  const lineEndX = args.coords.logicalToX(lineEndIndex);
+  const highY = args.coords.priceToY(session.high, args.scale, args.bounds);
+  const lowY = args.coords.priceToY(session.low, args.scale, args.bounds);
+  const rangeTop = Math.min(highY, lowY);
+  const rangeHeight = Math.abs(lowY - highY);
+
+  context.fillStyle = "rgba(120, 123, 134, 0.16)";
+  context.fillRect(startX, rangeTop, Math.max(1, rangeEndX - startX), rangeHeight);
+
+  context.strokeStyle = OR_LEVEL;
+  context.globalAlpha = 0.9;
   context.lineWidth = 1;
-  const width = Math.max(28, context.measureText(label).width + 12);
-  context.beginPath();
-  context.roundRect(x - width / 2, y - 8, width, 16, 3);
-  context.fill();
-  context.stroke();
-  context.fillStyle = color;
-  context.fillText(label, x, y + 0.5);
+  drawLine(context, lineStartX, highY, lineEndX, highY);
+  drawLine(context, lineStartX, lowY, lineEndX, lowY);
+  context.globalAlpha = 1;
+  drawLabel(context, "ORH", lineEndX + 7, highY, OR_LEVEL);
+  drawLabel(context, "ORL", lineEndX + 7, lowY, OR_LEVEL);
+
+  if (settings.showPreviousDayLevels && session.previousDayHigh !== undefined &&
+    session.previousDayLow !== undefined) {
+    const previousHighY = args.coords.priceToY(session.previousDayHigh, args.scale, args.bounds);
+    const previousLowY = args.coords.priceToY(session.previousDayLow, args.scale, args.bounds);
+    context.strokeStyle = PRIOR_DAY;
+    context.globalAlpha = 0.8;
+    context.setLineDash([3, 3]);
+    drawLine(context, startX, previousHighY, lineEndX, previousHighY);
+    drawLine(context, startX, previousLowY, lineEndX, previousLowY);
+    context.setLineDash([]);
+    context.globalAlpha = 1;
+    drawLabel(context, "PDH", lineEndX + 7, previousHighY, PRIOR_DAY);
+    drawLabel(context, "PDL", lineEndX + 7, previousLowY, PRIOR_DAY);
+  }
+
+  if (settings.showSignals) {
+    const laneLastX = new Map<string, number[]>();
+    for (const event of session.events) {
+      if (event.index < from || event.index > to) continue;
+      const x = args.coords.logicalToX(event.index);
+      const y = args.coords.priceToY(event.price, args.scale, args.bounds);
+      const lane = event.side;
+      const lanes = laneLastX.get(lane) ?? [];
+      let laneIndex = 0;
+      while (laneIndex < lanes.length && Math.abs(x - lanes[laneIndex]!) < 48) laneIndex += 1;
+      lanes[laneIndex] = x;
+      laneLastX.set(lane, lanes);
+      const offset = (event.side === "bullish" ? -18 : 18) +
+        (event.side === "bullish" ? -1 : 1) * laneIndex * 14;
+      drawMarker(context, event, x, y + offset);
+    }
+  }
 }
+
+const INPUTS = [
+  {
+    key: "showHistory",
+    title: "Show Historical Data",
+    type: "bool",
+    defval: DEFAULT_ICT2_SETTINGS.showHistory,
+    group: "Historical Display",
+    display: {
+      title: msg("playground.ict2.input.showHistory", "Show Historical Data"),
+      group: msg("playground.ict2.group.history", "Historical Display"),
+    },
+  },
+  {
+    key: "rangeMinutes",
+    title: "Opening Range (minutes)",
+    type: "int",
+    defval: DEFAULT_ICT2_SETTINGS.rangeMinutes,
+    min: 1,
+    max: 180,
+    step: 1,
+    group: "Opening Range",
+    display: {
+      title: msg("playground.ict2.input.rangeMinutes", "Opening Range (minutes)"),
+      group: msg("playground.ict2.group.openingRange", "Opening Range"),
+    },
+  },
+  {
+    key: "showPreviousDayLevels",
+    title: "Show Previous Day High/Low",
+    type: "bool",
+    defval: DEFAULT_ICT2_SETTINGS.showPreviousDayLevels,
+    group: "Reference Levels",
+    display: {
+      title: msg("playground.ict2.input.previousDay", "Show Previous Day High/Low"),
+      group: msg("playground.ict2.group.referenceLevels", "Reference Levels"),
+    },
+  },
+  {
+    key: "showSignals",
+    title: "Show Break, Retest & Confirmation",
+    type: "bool",
+    defval: DEFAULT_ICT2_SETTINGS.showSignals,
+    group: "Signals",
+    display: {
+      title: msg("playground.ict2.input.showSignals", "Show Break, Retest & Confirmation"),
+      group: msg("playground.ict2.group.signals", "Signals"),
+    },
+  },
+] as const;
+
+function settingsFromInputs(inputs: Record<string, boolean | number | string>): Ict2Settings {
+  const rangeMinutes = inputs.rangeMinutes;
+  return {
+    showHistory: inputs.showHistory === undefined
+      ? DEFAULT_ICT2_SETTINGS.showHistory
+      : inputs.showHistory === true,
+    showSignals: inputs.showSignals === undefined
+      ? DEFAULT_ICT2_SETTINGS.showSignals
+      : inputs.showSignals === true,
+    showPreviousDayLevels: inputs.showPreviousDayLevels === undefined
+      ? DEFAULT_ICT2_SETTINGS.showPreviousDayLevels
+      : inputs.showPreviousDayLevels === true,
+    rangeMinutes: typeof rangeMinutes === "number"
+      ? Math.max(1, Math.floor(rangeMinutes))
+      : DEFAULT_ICT2_SETTINGS.rangeMinutes,
+  };
+}
+
+const descriptor: NativeIndicatorDescriptor = {
+  type: ICT_2_TYPE,
+  title: msg("playground.ict2.title", "ICT 2 — Opening Range Trial"),
+  shortTitle: msg("playground.ict2.shortTitle", "ICT 2 ORB"),
+  paneHint: "price",
+  overlay: true,
+  legend: true,
+  catalog: false,
+  reactsToViewport: false,
+  inputsSchema: () => [...INPUTS],
+  defaultInputs: () => ({
+    showHistory: DEFAULT_ICT2_SETTINGS.showHistory,
+    rangeMinutes: DEFAULT_ICT2_SETTINGS.rangeMinutes,
+    showPreviousDayLevels: DEFAULT_ICT2_SETTINGS.showPreviousDayLevels,
+    showSignals: DEFAULT_ICT2_SETTINGS.showSignals,
+  }),
+  create: () => new Ict2Indicator(),
+};
 
 class Ict2Indicator implements NativeIndicator {
   private context: NativeIndicatorContext | null = null;
+  private settings: Ict2Settings = { ...DEFAULT_ICT2_SETTINGS };
 
-  start(context: NativeIndicatorContext): void {
+  start(context: NativeIndicatorContext, inputs: Record<string, boolean | number | string>): void {
     this.context = context;
-    this.refresh();
+    this.settings = settingsFromInputs(inputs);
+    context.emit({});
+    context.pushData({ enabled: true, settings: this.settings } satisfies Ict2Payload);
   }
 
   onBars(): void {
-    this.refresh();
+    this.context?.pushData({ enabled: true, settings: this.settings } satisfies Ict2Payload);
   }
 
   onViewport(): void {}
-  setInputs(): void {}
 
-  private refresh(): void {
-    if (!this.context) return;
-    this.context.emit({});
-    this.context.pushData({ enabled: true, ranges: calculateIct2(this.context.bars()) } satisfies Ict2Payload);
+  setInputs(inputs: Record<string, boolean | number | string>): void {
+    this.settings = settingsFromInputs(inputs);
+    this.context?.pushData({ enabled: true, settings: this.settings } satisfies Ict2Payload);
   }
 
   suspend(): void {
@@ -182,7 +318,8 @@ class Ict2Indicator implements NativeIndicator {
   }
 
   resume(): void {
-    this.refresh();
+    this.context?.emit({});
+    this.context?.pushData({ enabled: true, settings: this.settings } satisfies Ict2Payload);
   }
 
   stop(): void {
@@ -190,18 +327,6 @@ class Ict2Indicator implements NativeIndicator {
     this.context = null;
   }
 }
-
-const descriptor: NativeIndicatorDescriptor = {
-  type: ICT_2_TYPE,
-  title: msg("playground.ict2.title", "ICT 2 — Opening Range Trial"),
-  paneHint: "price",
-  overlay: true,
-  legend: false,
-  catalog: false,
-  inputsSchema: () => [],
-  defaultInputs: () => ({}),
-  create: () => new Ict2Indicator(),
-};
 
 export function registerIct2(): () => void {
   registerRendererLayer({
