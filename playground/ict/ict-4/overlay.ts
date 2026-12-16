@@ -63,6 +63,10 @@ function displayLabel(pattern: Ict4Pattern): string[] {
   }
 }
 
+function labelHeight(pattern: Ict4Pattern): number {
+  return displayLabel(pattern).length * 13 + 7;
+}
+
 function drawLabel(
   context: CanvasRenderingContext2D,
   pattern: Ict4Pattern,
@@ -76,7 +80,7 @@ function drawLabel(
   context.textBaseline = "middle";
   const width = Math.max(42, ...lines.map((line) => context.measureText(line).width + 12));
   const lineHeight = 13;
-  const height = lines.length * lineHeight + 7;
+  const height = labelHeight(pattern);
   context.fillStyle = "rgba(8, 12, 18, 0.92)";
   context.strokeStyle = color;
   context.lineWidth = 1;
@@ -89,6 +93,27 @@ function drawLabel(
   lines.forEach((line, index) => {
     context.fillText(line, x, firstLineY + index * lineHeight);
   });
+}
+
+function drawLeader(
+  context: CanvasRenderingContext2D,
+  pattern: Ict4Pattern,
+  x: number,
+  candleHighY: number,
+  labelCenterY: number,
+): void {
+  const labelBottomY = labelCenterY + labelHeight(pattern) / 2;
+  if (labelBottomY >= candleHighY - 2) return;
+  context.strokeStyle = COLORS[pattern.direction];
+  context.globalAlpha = 0.8;
+  context.lineWidth = 1;
+  context.setLineDash([2, 2]);
+  context.beginPath();
+  context.moveTo(x, candleHighY - 1);
+  context.lineTo(x, labelBottomY + 1);
+  context.stroke();
+  context.setLineDash([]);
+  context.globalAlpha = 1;
 }
 
 function drawHighlight(
@@ -150,6 +175,7 @@ class Ict4Layer implements RendererLayerInstance {
       while (lane < lanes.length && lanes[lane] !== undefined && Math.abs(x - lanes[lane]!) < 78) lane += 1;
       lanes[lane] = x;
       const y = Math.max(args.bounds.top + 18, highY - 22 - lane * 28);
+      drawLeader(context, pattern, x, highY, y);
       drawLabel(context, pattern, x, y);
     }
     context.restore();
