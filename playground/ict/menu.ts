@@ -6,6 +6,7 @@ import { registerIctBase, ICT_BASE_TYPE } from "./base";
 import { registerIct1, ICT_1_TYPE } from "./ict-1/overlay";
 import { registerIct3, ICT_3_TYPE } from "./ict-3/overlay";
 import { registerIct2, ICT_2_TYPE } from "./ict-2/overlay";
+import { registerIct4, ICT_4_TYPE } from "./ict-4/overlay";
 
 export const buildIctMenuItems = (
   i18n: Parameters<typeof textOf>[0],
@@ -14,13 +15,10 @@ export const buildIctMenuItems = (
     ict1Active: boolean;
     ict2Active: boolean;
     ict3Active: boolean;
+    ict4Active: boolean;
   },
 ): MenuItemDescriptor[] => {
-  const { ictBaseActive, ict1Active, ict2Active, ict3Active } = active;
-  const unavailable = textOf(
-    i18n,
-    msg("playground.ictMenu.unavailable", "Not yet integrated in this chart-core test build."),
-  );
+  const { ictBaseActive, ict1Active, ict2Active, ict3Active, ict4Active } = active;
   return [
     {
       id: ICT_BASE_TYPE,
@@ -46,7 +44,12 @@ export const buildIctMenuItems = (
       toggle: true,
       checked: ict3Active,
     },
-    { id: "ict-4", label: textOf(i18n, msg("playground.ictMenu.ict4", "ICT 4")), disabled: true, title: unavailable },
+    {
+      id: ICT_4_TYPE,
+      label: textOf(i18n, msg("playground.ictMenu.ict4", "ICT 4 — Candle Patterns")),
+      toggle: true,
+      checked: ict4Active,
+    },
   ];
 };
 
@@ -55,6 +58,7 @@ export function registerIctMenu(): () => void {
   const unregisterIct3 = registerIct3();
   const unregisterIct1 = registerIct1();
   const unregisterIct2 = registerIct2();
+  const unregisterIct4 = registerIct4();
   const menus = new Map<HTMLButtonElement, DropdownMenu>();
   const unregisterAction = registerWidgetAction({
     id: "velanta.ict-menu",
@@ -75,6 +79,8 @@ export function registerIctMenu(): () => void {
         ctx.chart.presentNativeIndicators().includes(ICT_3_TYPE);
       const isIct2Active = (): boolean =>
         ctx.chart.presentNativeIndicators().includes(ICT_2_TYPE);
+      const isIct4Active = (): boolean =>
+        ctx.chart.presentNativeIndicators().includes(ICT_4_TYPE);
       const isIctBaseActive = (): boolean =>
         ctx.chart.presentNativeIndicators().includes(ICT_BASE_TYPE);
       const menuItems = (): MenuItemDescriptor[] =>
@@ -83,6 +89,7 @@ export function registerIctMenu(): () => void {
           ict1Active: isIct1Active(),
           ict2Active: isIct2Active(),
           ict3Active: isIct3Active(),
+          ict4Active: isIct4Active(),
         });
 
       const toggleIctBase = (): void => {
@@ -130,6 +137,15 @@ export function registerIctMenu(): () => void {
         menu?.setItems(menuItems());
       };
 
+      const toggleIct4 = (): void => {
+        if (isIct4Active()) {
+          ctx.chart.indicators().find((indicator) => indicator.nativeType === ICT_4_TYPE)?.remove();
+        } else {
+          ctx.addNativeIndicator(ICT_4_TYPE);
+        }
+        menu?.setItems(menuItems());
+      };
+
       if (!menu) {
         menu = new DropdownMenu({
           trigger,
@@ -141,6 +157,7 @@ export function registerIctMenu(): () => void {
             if (id === ICT_3_TYPE) toggleIct3();
             if (id === ICT_1_TYPE) toggleIct1();
             if (id === ICT_2_TYPE) toggleIct2();
+            if (id === ICT_4_TYPE) toggleIct4();
           },
         });
         menus.set(trigger, menu);
@@ -160,6 +177,7 @@ export function registerIctMenu(): () => void {
     unregisterIct3();
     unregisterIct1();
     unregisterIct2();
+    unregisterIct4();
     for (const menu of menus.values()) menu.destroy();
     menus.clear();
   };
