@@ -108,7 +108,14 @@ function drawZone(
   context.globalAlpha = 1;
 }
 
-function drawEvent(context: CanvasRenderingContext2D, event: Ict5StructureEvent, args: RendererLayerArgs, from: number, to: number): void {
+function drawEvent(
+  context: CanvasRenderingContext2D,
+  event: Ict5StructureEvent,
+  args: RendererLayerArgs,
+  from: number,
+  to: number,
+  canvasWidth: number,
+): void {
   const start = Math.max(from, event.sourceIndex);
   const end = Math.min(to, event.index);
   if (start > end) return;
@@ -123,7 +130,10 @@ function drawEvent(context: CanvasRenderingContext2D, event: Ict5StructureEvent,
   line(context, x1, y, x2, y);
   context.setLineDash([]);
   context.globalAlpha = 1;
-  label(context, `${event.kind} ${event.timeframe}`, x2 + 5, y, color);
+  const text = `${event.kind} ${event.timeframe}`;
+  context.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const labelX = Math.max(4, Math.min(x2 + 5, canvasWidth - context.measureText(text).width - 4));
+  label(context, text, labelX, y, color);
 }
 
 class Ict5Layer implements RendererLayerInstance {
@@ -162,17 +172,21 @@ class Ict5Layer implements RendererLayerInstance {
 
     beginPlotFrame(context, args.coords.dpr);
     context.save();
+    const canvasWidth = canvas.width / Math.max(1, args.coords.dpr);
     for (const zone of zones) {
       drawZone(context, zone, args, from, to);
       if (payload.settings.showZoneLabels) {
-        const x = args.coords.logicalToX(Math.max(from, zone.startIndex)) + 5;
+        const text = `${zone.direction === "bullish" ? "Demand" : "Supply"} ${zone.timeframe}`;
+        context.font = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+        const startX = args.coords.logicalToX(Math.max(from, zone.startIndex)) + 5;
+        const x = Math.max(4, Math.min(startX, canvasWidth - context.measureText(text).width - 4));
         const y = args.coords.priceToY(zone.high, args.scale, args.bounds) + 12;
-        label(context, `${zone.direction === "bullish" ? "Demand" : "Supply"} ${zone.timeframe}`, x, y, COLORS[zone.direction]);
+        label(context, text, x, y, COLORS[zone.direction]);
       }
     }
     for (const event of events) {
       if (event.index < from || event.sourceIndex > to) continue;
-      drawEvent(context, event, args, from, to);
+      drawEvent(context, event, args, from, to, canvasWidth);
     }
     context.restore();
   }
