@@ -7,7 +7,7 @@ export interface Ict2Bar {
   volume?: number;
 }
 
-export type Ict2EventKind = "B" | "R" | "C";
+export type Ict2EventKind = "B" | "R" | "C" | "F";
 export type Ict2Side = "bullish" | "bearish";
 
 export interface Ict2Event {
@@ -152,6 +152,7 @@ function makeSignals(bars: readonly Ict2Bar[], session: SessionAccumulator): Ict
         events.push({ index, kind: "R", side, price: level });
       } else if ((side === "bullish" && bar.close < level) ||
         (side === "bearish" && bar.close > level)) {
+        events.push({ index, kind: "F", side, price: level });
         // A close back inside the range invalidates this attempt; wait for a
         // fresh breakout rather than accepting a late retest of a failed one.
         side = undefined;
@@ -167,6 +168,7 @@ function makeSignals(bars: readonly Ict2Bar[], session: SessionAccumulator): Ict
       complete = true;
     } else if ((side === "bullish" && bar.close < level) ||
       (side === "bearish" && bar.close > level)) {
+      events.push({ index, kind: "F", side, price: level });
       // The retest failed to hold the broken level; wait for a fresh breakout.
       side = undefined;
       breakIndex = -1;
