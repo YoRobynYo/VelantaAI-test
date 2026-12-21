@@ -83,6 +83,14 @@ const TIMEFRAMES: readonly { name: Ict5Timeframe; ms: number }[] = [
   { name: "2h", ms: 2 * 60 * 60_000 },
   { name: "4h", ms: 4 * 60 * 60_000 },
 ];
+const TIMEFRAME_PRIORITY: Record<Ict5Timeframe, number> = {
+  "5m": 0,
+  "15m": 1,
+  "30m": 2,
+  "1h": 3,
+  "2h": 4,
+  "4h": 5,
+};
 const SESSION_TIME_ZONE = "Europe/London";
 const SESSION_START_MINUTE = 7 * 60;
 const SESSION_END_MINUTE = 22 * 60;
@@ -315,4 +323,26 @@ export function flattenIct5Events(analyses: readonly Ict5Analysis[]): Ict5Struct
 
 export function flattenIct5Zones(analyses: readonly Ict5Analysis[]): Ict5Zone[] {
   return analyses.flatMap((analysis) => analysis.zones);
+}
+
+export function filterOverlappingLowerTimeframeDemandZones(
+  zones: readonly Ict5Zone[],
+): Ict5Zone[] {
+  const demandZones = zones
+    .filter((zone) => zone.direction === "bullish")
+    .slice()
+    .sort((a, b) => TIMEFRAME_PRIORITY[b.timeframe] - TIMEFRAME_PRIORITY[a.timeframe]);
+  const retainedDemand: Ict5Zone[] = [];
+
+  for (const zone of demandZones) {
+    const coveredByHigherTimeframe = retainedDemand.some((higher) =>
+      TIMEFRAME_PRIORITY[higher.timeframe] > TIMEFRAME_PRIORITY[zone.timeframe] &&
+      Math.max(zone.startIndex, higher.startIndex) <= Math.min(zone.endIndex, higher.endIndex) &&
+      Math.min(zone.high, higher.high) > Math.max(zone.low, higher.low)
+    );
+    if (!coveredByHigherTimeframe) retainedDemand.push(zone);
+  }
+
+  const retainedSet = new Set(retainedDemand);
+  return zones.filter((zone) => zone.direction !== "bullish" || retainedSet.has(zone));
 }

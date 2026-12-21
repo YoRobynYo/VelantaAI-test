@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildIct5Analyses,
   DEFAULT_ICT5_SETTINGS,
+  filterOverlappingLowerTimeframeDemandZones,
   settingsFromInputs,
   type Ict5Bar,
+  type Ict5Zone,
 } from "../playground/ict/ict-5/structure";
 
 const start = Date.parse("2026-12-14T07:00:00.000Z");
@@ -61,6 +63,32 @@ describe("ICT 5 SMC structure", () => {
     expect(zones.some((zone) => zone.direction === "bullish")).toBe(true);
     expect(zones.some((zone) => zone.direction === "bearish")).toBe(true);
     expect(zones.every((zone) => zone.high >= zone.low)).toBe(true);
+  });
+
+  it("filters overlapping lower-timeframe demand zones but preserves supply and non-overlaps", () => {
+    const zone = (overrides: Partial<Ict5Zone>): Ict5Zone => ({
+      startIndex: 10,
+      endIndex: 100,
+      timeframe: "5m",
+      direction: "bullish",
+      high: 106,
+      low: 100,
+      createdBy: "BOS",
+      ...overrides,
+    });
+    const lower = zone({});
+    const higher = zone({ timeframe: "1h", startIndex: 30, endIndex: 90, high: 108, low: 104 });
+    const disjointPrice = zone({ high: 95, low: 90 });
+    const disjointTime = zone({ startIndex: 0, endIndex: 5 });
+    const supply = zone({ direction: "bearish" });
+
+    expect(filterOverlappingLowerTimeframeDemandZones([
+      lower,
+      higher,
+      disjointPrice,
+      disjointTime,
+      supply,
+    ])).toEqual([higher, disjointPrice, disjointTime, supply]);
   });
 
   it("derives supported higher timeframes from five-minute bars", () => {

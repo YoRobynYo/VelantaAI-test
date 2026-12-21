@@ -19,6 +19,7 @@ import { beginPlotFrame } from "../../../src/renderers/native/core/plotDirection
 import {
   buildIct5Analyses,
   DEFAULT_ICT5_SETTINGS,
+  filterOverlappingLowerTimeframeDemandZones,
   flattenIct5Events,
   flattenIct5Zones,
   settingsFromInputs,
@@ -159,7 +160,8 @@ class Ict5Layer implements RendererLayerInstance {
     const to = Math.min(args.bars.length - 1, Math.ceil(visible.to));
     const analyses = buildIct5Analyses(candleData(args), payload.settings);
     let events = flattenIct5Events(analyses).filter((event) => visibleEvent(event, payload.settings));
-    let zones = flattenIct5Zones(analyses).filter((zone) => visibleZone(zone, payload.settings));
+    let zones = filterOverlappingLowerTimeframeDemandZones(flattenIct5Zones(analyses))
+      .filter((zone) => visibleZone(zone, payload.settings));
     if (!payload.settings.showHistory) {
       const latestByTimeframe = new Map<string, Ict5StructureEvent>();
       for (const event of events) latestByTimeframe.set(`${event.timeframe}-${event.kind}`, event);
