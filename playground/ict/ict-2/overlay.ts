@@ -22,7 +22,7 @@ import {
 } from "./opening-range";
 
 export const ICT_2_TYPE = "ict-2-opening-range";
-const OR_LEVEL = "#787b86";
+const OR_LEVEL = "#e2e8f0";
 const PRIOR_DAY = "#f59e0b";
 const BULLISH = "#089981";
 const BEARISH = "#f23645";
@@ -59,6 +59,22 @@ function drawLine(
   context.stroke();
 }
 
+function drawRangeLevel(
+  context: CanvasRenderingContext2D,
+  x1: number,
+  y: number,
+  x2: number,
+): void {
+  context.save();
+  context.strokeStyle = "rgba(8, 12, 18, 0.95)";
+  context.lineWidth = 5;
+  drawLine(context, x1, y, x2, y);
+  context.strokeStyle = OR_LEVEL;
+  context.lineWidth = 2.5;
+  drawLine(context, x1, y, x2, y);
+  context.restore();
+}
+
 function drawLabel(
   context: CanvasRenderingContext2D,
   text: string,
@@ -71,6 +87,35 @@ function drawLabel(
   context.textBaseline = "middle";
   context.fillStyle = color;
   context.fillText(text, x, y);
+}
+
+function drawLevelTag(
+  context: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  minX: number,
+  topBound: number,
+  bottomBound: number,
+): void {
+  context.save();
+  context.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  const width = Math.ceil(context.measureText(text).width + 12);
+  const left = Math.max(minX + 4, x - width - 4);
+  const top = Math.max(topBound + 2, Math.min(bottomBound - 20, y - 9));
+  context.fillStyle = "rgba(8, 12, 18, 0.96)";
+  context.strokeStyle = color;
+  context.lineWidth = 1.5;
+  context.beginPath();
+  context.roundRect(left, top, width, 18, 3);
+  context.fill();
+  context.stroke();
+  context.fillStyle = color;
+  context.fillText(text, left + 6, top + 9);
+  context.restore();
 }
 
 function drawMarker(
@@ -231,18 +276,34 @@ function drawSession(
   context.fillStyle = "rgba(120, 123, 134, 0.16)";
   context.fillRect(startX, rangeTop, Math.max(1, rangeEndX - startX), rangeHeight);
 
-  context.strokeStyle = OR_LEVEL;
-  context.globalAlpha = 0.9;
-  context.lineWidth = 1;
-  drawLine(context, lineStartX, highY, lineEndX, highY);
-  drawLine(context, lineStartX, lowY, lineEndX, lowY);
-  context.globalAlpha = 1;
+  drawRangeLevel(context, lineStartX, highY, lineEndX);
+  drawRangeLevel(context, lineStartX, lowY, lineEndX);
   const highBreak = settings.showSignals ? latestBreakState(session.events, "bullish") : undefined;
   const lowBreak = settings.showSignals ? latestBreakState(session.events, "bearish") : undefined;
   if (highBreak) drawBrokenLevel(context, lineStartX, highY, lineEndX, highBreak);
   if (lowBreak) drawBrokenLevel(context, lineStartX, lowY, lineEndX, lowBreak);
-  drawLabel(context, "ORH", lineEndX + 7, highY, highBreak ? BROKEN_LEVEL : OR_LEVEL);
-  drawLabel(context, "ORL", lineEndX + 7, lowY, lowBreak ? BROKEN_LEVEL : OR_LEVEL);
+  const minX = args.coords.logicalToX(from);
+  const bottomBound = args.bounds.top + args.bounds.height;
+  drawLevelTag(
+    context,
+    "ORH",
+    lineEndX,
+    highY,
+    highBreak ? BROKEN_LEVEL : OR_LEVEL,
+    minX,
+    args.bounds.top,
+    bottomBound,
+  );
+  drawLevelTag(
+    context,
+    "ORL",
+    lineEndX,
+    lowY,
+    lowBreak ? BROKEN_LEVEL : OR_LEVEL,
+    minX,
+    args.bounds.top,
+    bottomBound,
+  );
 
   if (settings.showPreviousDayLevels && session.previousDayHigh !== undefined &&
     session.previousDayLow !== undefined) {
