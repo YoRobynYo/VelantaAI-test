@@ -72,8 +72,8 @@ describe("ICT 2 independent ORB", () => {
       bar("2026-01-05", 13, 24, 105, 102.5, 104), // Confirmation.
     ]);
 
-    expect(ranges[0]?.events.map((event) => event.kind)).toEqual(["B", "B", "R", "C"]);
-    expect(ranges[0]?.events.map((event) => event.index)).toEqual([2, 4, 5, 6]);
+    expect(ranges[0]?.events.map((event) => event.kind)).toEqual(["B", "F", "B", "R", "C"]);
+    expect(ranges[0]?.events.map((event) => event.index)).toEqual([2, 3, 4, 5, 6]);
   });
 
   it("ignores weekends and bars outside the 07:00–22:00 London session", () => {

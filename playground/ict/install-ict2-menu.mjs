@@ -36,7 +36,7 @@ add(
 );
 add(
   /    \{ id: "ict-2", label: textOf\(i18n, msg\("playground\.ictMenu\.ict2", "ICT 2"\)\), disabled: true, title: unavailable \},/,
-  `    {\n      id: ICT_2_TYPE,\n      label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT 2 — Opening Range Trial")),\n      toggle: true,\n      checked: ict2Active,\n    },`,
+  `    {\n      id: ICT_2_TYPE,\n      label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT-2 Opening Range")),\n      toggle: true,\n      checked: ict2Active,\n    },`,
   "ICT 2 dropdown row",
 );
 add(

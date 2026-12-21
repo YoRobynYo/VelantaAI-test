@@ -36,7 +36,7 @@ export const buildIctMenuItems = (
     },
     {
       id: ICT_2_TYPE,
-      label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT 2 — Opening Range Trial")),
+      label: textOf(i18n, msg("playground.ictMenu.ict2", "ICT-2 Opening Range")),
       toggle: true,
       checked: ict2Active,
     },

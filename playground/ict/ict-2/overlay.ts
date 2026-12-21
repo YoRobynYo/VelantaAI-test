@@ -11,6 +11,7 @@ import {
 } from "../../../src/plugin";
 import { msg } from "../../../src/core/i18n/message";
 import { beginPlotFrame } from "../../../src/renderers/native/core/plotDirection";
+import { candleGeometry, candleTier } from "../../../src/renderers/native/backend/candle-lod";
 import {
   calculateIct2,
   DEFAULT_ICT2_SETTINGS,
@@ -25,6 +26,9 @@ const OR_LEVEL = "#787b86";
 const PRIOR_DAY = "#f59e0b";
 const BULLISH = "#089981";
 const BEARISH = "#f23645";
+const BROKEN_LEVEL = "#f23645";
+const BREAKOUT_CANDLE = "#38bdf8";
+const RETEST_CANDLE = "#f59e0b";
 
 interface Ict2Payload {
   enabled: true;
@@ -75,8 +79,8 @@ function drawMarker(
   x: number,
   y: number,
 ): void {
-  const color = event.side === "bullish" ? BULLISH : BEARISH;
-  const text = event.kind === "B" ? "BRK" : event.kind === "R" ? "RETEST" : "CONF";
+  const color = event.kind === "F" ? BROKEN_LEVEL : event.side === "bullish" ? BULLISH : BEARISH;
+  const text = event.kind === "B" ? "BRK" : event.kind === "R" ? "RETEST" : event.kind === "F" ? "FAIL" : "CONF";
   context.font = '700 10px system-ui, -apple-system, "Segoe UI", sans-serif';
   context.textAlign = "center";
   context.textBaseline = "middle";
@@ -90,6 +94,72 @@ function drawMarker(
   context.stroke();
   context.fillStyle = color;
   context.fillText(text, x, y + 0.5);
+}
+
+function latestBreakState(
+  events: readonly Ict2Event[],
+  side: Ict2Event["side"],
+): { failed: boolean } | undefined {
+  let state: { failed: boolean } | undefined;
+  for (const event of events) {
+    if (event.side !== side) continue;
+    if (event.kind === "B") state = { failed: false };
+    else if (state && event.kind === "F") state.failed = true;
+    else if (state && event.kind === "C") state.failed = false;
+  }
+  return state;
+}
+
+function drawBrokenLevel(
+  context: CanvasRenderingContext2D,
+  x1: number,
+  y: number,
+  x2: number,
+  state: { failed: boolean },
+): void {
+  context.save();
+  context.strokeStyle = BROKEN_LEVEL;
+  context.globalAlpha = state.failed ? 0.72 : 1;
+  context.lineWidth = state.failed ? 2 : 2.5;
+  if (state.failed) context.setLineDash([6, 4]);
+  drawLine(context, x1, y, x2, y);
+  context.restore();
+}
+
+function drawSignalCandle(
+  context: CanvasRenderingContext2D,
+  args: RendererLayerArgs,
+  event: Ict2Event,
+): void {
+  if (event.kind !== "B" && event.kind !== "R") return;
+  const bar = args.bars[event.index];
+  if (!bar) return;
+
+  const dpr = args.coords.dpr;
+  const x = args.coords.logicalToX(event.index);
+  const geometry = candleGeometry(x, args.coords.bodySpacing(), dpr);
+  const highY = args.coords.priceToY(bar.high, args.scale, args.bounds);
+  const lowY = args.coords.priceToY(bar.low, args.scale, args.bounds);
+  const color = event.kind === "B" ? BREAKOUT_CANDLE : RETEST_CANDLE;
+
+  context.save();
+  context.globalAlpha = 0.96;
+  if (candleTier(args.coords.bodySpacing()) === "full") {
+    const openY = args.coords.priceToY(bar.open, args.scale, args.bounds);
+    const closeY = args.coords.priceToY(bar.close, args.scale, args.bounds);
+    const top = Math.min(openY, closeY);
+    const height = Math.max(1 / dpr, Math.abs(closeY - openY));
+    context.fillStyle = color;
+    context.fillRect(geometry.bodyX, top, geometry.bodyW, height);
+    context.strokeStyle = event.side === "bullish" ? BULLISH : BEARISH;
+    context.lineWidth = Math.max(1 / dpr, 1);
+    context.strokeRect(geometry.bodyX, top, geometry.bodyW, height);
+  }
+
+  context.strokeStyle = color;
+  context.lineWidth = Math.max(2, geometry.wickW);
+  drawLine(context, geometry.center, highY, geometry.center, lowY);
+  context.restore();
 }
 
 class Ict2Layer implements RendererLayerInstance {
@@ -167,8 +237,12 @@ function drawSession(
   drawLine(context, lineStartX, highY, lineEndX, highY);
   drawLine(context, lineStartX, lowY, lineEndX, lowY);
   context.globalAlpha = 1;
-  drawLabel(context, "ORH", lineEndX + 7, highY, OR_LEVEL);
-  drawLabel(context, "ORL", lineEndX + 7, lowY, OR_LEVEL);
+  const highBreak = settings.showSignals ? latestBreakState(session.events, "bullish") : undefined;
+  const lowBreak = settings.showSignals ? latestBreakState(session.events, "bearish") : undefined;
+  if (highBreak) drawBrokenLevel(context, lineStartX, highY, lineEndX, highBreak);
+  if (lowBreak) drawBrokenLevel(context, lineStartX, lowY, lineEndX, lowBreak);
+  drawLabel(context, "ORH", lineEndX + 7, highY, highBreak ? BROKEN_LEVEL : OR_LEVEL);
+  drawLabel(context, "ORL", lineEndX + 7, lowY, lowBreak ? BROKEN_LEVEL : OR_LEVEL);
 
   if (settings.showPreviousDayLevels && session.previousDayHigh !== undefined &&
     session.previousDayLow !== undefined) {
@@ -191,6 +265,7 @@ function drawSession(
       if (event.index < from || event.index > to) continue;
       const x = args.coords.logicalToX(event.index);
       const y = args.coords.priceToY(event.price, args.scale, args.bounds);
+      drawSignalCandle(context, args, event);
       const lane = event.side;
       const lanes = laneLastX.get(lane) ?? [];
       let laneIndex = 0;
@@ -274,7 +349,7 @@ function settingsFromInputs(inputs: Record<string, boolean | number | string>): 
 
 const descriptor: NativeIndicatorDescriptor = {
   type: ICT_2_TYPE,
-  title: msg("playground.ict2.title", "ICT 2 — Opening Range Trial"),
+  title: msg("playground.ict2.title", "ICT-2 Opening Range"),
   shortTitle: msg("playground.ict2.shortTitle", "ICT 2 ORB"),
   paneHint: "price",
   overlay: true,
