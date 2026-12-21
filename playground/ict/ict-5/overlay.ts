@@ -100,15 +100,12 @@ function drawZone(
   const height = Math.max(2, Math.abs(bottomY - topY));
   const color = COLORS[zone.direction];
   context.fillStyle = zone.direction === "bullish" ? DEMAND_FILL : SUPPLY_FILL;
-  context.strokeStyle = color;
-  context.globalAlpha = 0.78;
-  context.lineWidth = timeframeWeight(zone.timeframe);
-  context.setLineDash([5, 4]);
+  context.strokeStyle = ZONE_BORDER;
+  context.globalAlpha = 0.5;
+  context.lineWidth = 1;
   context.fillRect(x1, top, Math.max(2, x2 - x1), height);
   context.strokeRect(x1, top, Math.max(2, x2 - x1), height);
-  context.setLineDash([]);
   context.globalAlpha = 1;
-  label(context, `${zone.direction === "bullish" ? "Demand" : "Supply"} ${zone.timeframe}`, x1 + 5, top + 12, color);
 }
 
 function drawEvent(context: CanvasRenderingContext2D, event: Ict5StructureEvent, args: RendererLayerArgs, from: number, to: number): void {
@@ -165,7 +162,14 @@ class Ict5Layer implements RendererLayerInstance {
 
     beginPlotFrame(context, args.coords.dpr);
     context.save();
-    for (const zone of zones) drawZone(context, zone, args, from, to);
+    for (const zone of zones) {
+      drawZone(context, zone, args, from, to);
+      if (payload.settings.showZoneLabels) {
+        const x = args.coords.logicalToX(Math.max(from, zone.startIndex)) + 5;
+        const y = args.coords.priceToY(zone.high, args.scale, args.bounds) + 12;
+        label(context, `${zone.direction === "bullish" ? "Demand" : "Supply"} ${zone.timeframe}`, x, y, COLORS[zone.direction]);
+      }
+    }
     for (const event of events) {
       if (event.index < from || event.sourceIndex > to) continue;
       drawEvent(context, event, args, from, to);
@@ -184,6 +188,7 @@ const INPUTS = [
   { key: "showCHoCH", title: "Show CHoCH", type: "bool", defval: DEFAULT_ICT5_SETTINGS.showCHoCH, group: "Structure" },
   { key: "showSupply", title: "Show Supply Zones", type: "bool", defval: DEFAULT_ICT5_SETTINGS.showSupply, group: "Supply & Demand" },
   { key: "showDemand", title: "Show Demand Zones", type: "bool", defval: DEFAULT_ICT5_SETTINGS.showDemand, group: "Supply & Demand" },
+  { key: "showZoneLabels", title: "Show Zone Labels", type: "bool", defval: DEFAULT_ICT5_SETTINGS.showZoneLabels, group: "Supply & Demand" },
   { key: "showHistory", title: "Show Historical Structure", type: "bool", defval: DEFAULT_ICT5_SETTINGS.showHistory, group: "Display" },
   { key: "pivotLength", title: "Structure Sensitivity", type: "int", defval: DEFAULT_ICT5_SETTINGS.pivotLength, min: 1, max: 8, step: 1, group: "Detection" },
   { key: "maxZonesPerSide", title: "Zones Per Side", type: "int", defval: DEFAULT_ICT5_SETTINGS.maxZonesPerSide, min: 1, max: 10, step: 1, group: "Display" },
@@ -204,6 +209,7 @@ const descriptor: NativeIndicatorDescriptor = {
     showCHoCH: DEFAULT_ICT5_SETTINGS.showCHoCH,
     showSupply: DEFAULT_ICT5_SETTINGS.showSupply,
     showDemand: DEFAULT_ICT5_SETTINGS.showDemand,
+    showZoneLabels: DEFAULT_ICT5_SETTINGS.showZoneLabels,
     showHistory: DEFAULT_ICT5_SETTINGS.showHistory,
     pivotLength: DEFAULT_ICT5_SETTINGS.pivotLength,
     maxZonesPerSide: DEFAULT_ICT5_SETTINGS.maxZonesPerSide,

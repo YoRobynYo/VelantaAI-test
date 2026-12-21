@@ -73,9 +73,17 @@ describe("ICT 5 SMC structure", () => {
   });
 
   it("keeps the focused defaults and parses input controls", () => {
-    expect(DEFAULT_ICT5_SETTINGS).toMatchObject({ showBOS: true, showCHoCH: true, showSupply: true, showDemand: true });
-    expect(settingsFromInputs({ showBOS: false, showDemand: false, pivotLength: 4 })).toMatchObject({
+    expect(DEFAULT_ICT5_SETTINGS).toMatchObject({
       showBOS: false,
+      showCHoCH: false,
+      showSupply: true,
+      showDemand: true,
+      showZoneLabels: false,
+      maxZonesPerSide: 1,
+    });
+    expect(settingsFromInputs({ showBOS: true, showZoneLabels: true, showDemand: false, pivotLength: 4 })).toMatchObject({
+      showBOS: true,
+      showZoneLabels: true,
       showDemand: false,
       pivotLength: 4,
     });

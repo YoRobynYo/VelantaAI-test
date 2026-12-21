@@ -46,19 +46,21 @@ export interface Ict5Settings {
   showCHoCH: boolean;
   showSupply: boolean;
   showDemand: boolean;
+  showZoneLabels: boolean;
   showHistory: boolean;
   pivotLength: number;
   maxZonesPerSide: number;
 }
 
 export const DEFAULT_ICT5_SETTINGS: Readonly<Ict5Settings> = {
-  showBOS: true,
-  showCHoCH: true,
+  showBOS: false,
+  showCHoCH: false,
   showSupply: true,
   showDemand: true,
+  showZoneLabels: false,
   showHistory: true,
   pivotLength: 2,
-  maxZonesPerSide: 4,
+  maxZonesPerSide: 1,
 };
 
 export interface Ict5Analysis {
@@ -288,6 +290,7 @@ export function settingsFromInputs(inputs: Record<string, boolean | number | str
     showCHoCH: inputs.showCHoCH !== false,
     showSupply: inputs.showSupply !== false,
     showDemand: inputs.showDemand !== false,
+    showZoneLabels: inputs.showZoneLabels === true,
     showHistory: inputs.showHistory !== false,
     pivotLength: Math.max(1, Math.min(8, Math.floor(numberInput("pivotLength", DEFAULT_ICT5_SETTINGS.pivotLength)))),
     maxZonesPerSide: Math.max(1, Math.min(10, Math.floor(numberInput("maxZonesPerSide", DEFAULT_ICT5_SETTINGS.maxZonesPerSide)))),
