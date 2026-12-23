@@ -28,7 +28,7 @@ function menuItems(ctx: WidgetContext): MenuItemDescriptor[] {
         { type: ICT_LAYER_TYPES.ict1, label: 'ICT 1 — Neon Swings' },
         { type: ICT_LAYER_TYPES.ict2, label: 'ICT 2 — Previous-Day Break & Retest', restricted: true },
         { type: ICT_LAYER_TYPES.ict3, label: 'ICT 3 — Automatic Trendlines', restricted: true },
-        { type: ICT_LAYER_TYPES.ict4, label: 'ICT 4 — Candle Names & Zones' },
+        { type: ICT_LAYER_TYPES.ict4, label: 'ICT 4 — Candle Names' },
     ];
     return rows.map(({ type, label, restricted }) => {
         const checked = isEnabled(ctx, type);

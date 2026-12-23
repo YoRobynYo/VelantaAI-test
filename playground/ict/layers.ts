@@ -13,15 +13,10 @@ import { timeframeMs } from '../../src/widget/timeframe';
 import { analyzeIct2, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
 import { analyzeIct3, trendlinePrice, type Ict3Analysis, type Ict3Event, type Ict3LineKind, type Ict3Trendline } from './ict3-analysis';
 import {
-    analyzeReferenceOrderBlocks,
-    DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
     detectCandlePatternAt,
-    detectStructureBreaks,
     PATTERN_COLOR,
     PATTERN_LABEL,
     type Candle,
-    type ReferenceOrderBlock,
-    type StructureBreakEvent,
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 
@@ -60,15 +55,9 @@ type LayerPayload =
     | { kind: 'ict1'; swings: SwingPoint[] }
     | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange }
     | { kind: 'ict3'; analysis: Ict3Analysis }
-    | { kind: 'ict4'; blocks: ReferenceOrderBlock[]; breaks: StructureBreakEvent[]; patterns: PatternMark[] };
+    | { kind: 'ict4'; patterns: PatternMark[] };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
-const ICT4_ORDER_BLOCK_SETTINGS = {
-    ...DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
-    maxOrderBlocks: 8,
-    lookbackDays: 7,
-    fillOpacityPercent: 17,
-};
 
 function intervalFor(timeframe: string): number {
     return timeframeMs(timeframe);
@@ -128,12 +117,7 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
                 const color = PATTERN_COLOR[pattern];
                 if (name && color) patterns.push({ index, name, color });
             }
-            return {
-                kind: 'ict4',
-                blocks: analyzeReferenceOrderBlocks(candles, ICT4_ORDER_BLOCK_SETTINGS).slice(-ICT4_ORDER_BLOCK_SETTINGS.maxOrderBlocks),
-                breaks: detectStructureBreaks(candles),
-                patterns,
-            };
+            return { kind: 'ict4', patterns };
         }
     }
 }
@@ -447,58 +431,7 @@ function drawIct4(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     const { from, to } = visibleIndices(args, bars.length);
     if (to < from) return;
     ctx.save();
-    clipPlot(ctx, args);
-    for (const block of payload.blocks) {
-        if (block.sourceIndex > to || block.breakIndex > to) continue;
-        const left = xAt(args, Math.max(block.sourceIndex, from));
-        const right = xAt(args, to) + Math.max(1, args.coords.bodySpacing()) / 2;
-        if (right <= left) continue;
-        const highY = priceY(args, block.high);
-        const lowY = priceY(args, block.low);
-        const top = Math.min(highY, lowY);
-        const height = Math.max(2, Math.abs(lowY - highY));
-        const color = block.direction === 'bullish' ? '#3179f5' : '#f77c80';
-        ctx.fillStyle = block.direction === 'bullish' ? 'rgba(49,121,245,0.10)' : 'rgba(247,124,128,0.10)';
-        ctx.fillRect(left, top, right - left, height);
-        ctx.font = PATTERN_FONT;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = color;
-        ctx.fillText(block.direction === 'bullish' ? 'DEMAND' : 'SUPPLY', Math.max(left + 4, 4), top + 9);
-    }
     const occupied: LabelRect[] = [];
-    for (const event of payload.breaks.filter((item) => item.index >= from && item.index <= to).slice(-18)) {
-        const color = event.direction === 'bullish' ? '#34d399' : '#fb7185';
-        const startX = xAt(args, Math.max(event.pivotIndex, from));
-        const endX = xAt(args, event.index);
-        const y = priceY(args, event.price);
-        if (endX <= startX) continue;
-        ctx.strokeStyle = color;
-        ctx.globalAlpha = 0.75;
-        ctx.lineWidth = 1;
-        ctx.setLineDash(event.label === 'CHoCH' ? [4, 3] : []);
-        ctx.beginPath();
-        ctx.moveTo(startX, y);
-        ctx.lineTo(endX, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = color;
-        for (const x of [startX, endX]) {
-            ctx.beginPath();
-            ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-        ctx.font = PATTERN_FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const labelX = (startX + endX) / 2;
-        const labelY = y - 21;
-        ctx.fillStyle = color;
-        ctx.fillText(event.label, labelX, labelY);
-        const width = ctx.measureText(event.label).width;
-        occupied.push({ left: labelX - width / 2, top: labelY - 6, width, height: 12 });
-    }
     ctx.font = PATTERN_FONT;
     const marks = payload.patterns.filter((item) => item.index >= from && item.index <= to).slice(-36);
     for (const mark of marks) {
@@ -516,7 +449,7 @@ function drawIct4(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             const left = Math.max(2, Math.min(x + offset - width / 2, args.coords.width - width - 2));
             for (let step = 0; step < 6; step += 1) {
                 const top = highY - 30 - height - step * (height + LABEL_CLEARANCE);
-                if (top < args.bounds.top + 2) continue;
+                if (top < 2) continue;
                 const candidate = { left, top, width, height };
                 if (!occupied.some((other) => overlaps(candidate, other))) {
                     placed = candidate;
@@ -628,7 +561,7 @@ const TITLES: Record<IctLayerType, [string, string]> = {
     [ICT_LAYER_TYPES.ict1]: ['playground.ict.1.title', 'ICT 1 — Neon Swings'],
     [ICT_LAYER_TYPES.ict2]: ['playground.ict.2.title', 'ICT 2 — Previous-Day Break & Retest'],
     [ICT_LAYER_TYPES.ict3]: ['playground.ict.3.title', 'ICT 3 — Automatic Trendlines'],
-    [ICT_LAYER_TYPES.ict4]: ['playground.ict.4.title', 'ICT 4 — Candle Names & Zones'],
+    [ICT_LAYER_TYPES.ict4]: ['playground.ict.4.title', 'ICT 4 — Candle Names'],
 };
 
 export function registerIctLayers(): void {
