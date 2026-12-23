@@ -39,7 +39,7 @@ describe('ICT4 candle pattern analysis', () => {
   });
 });
 
-describe('ICT4 structure break analysis', () => {
+describe('ICT5 structure break analysis', () => {
   it('classifies the first swing break as BOS and the opposite break as CHoCH', () => {
     const bars = [
       candle(0, 10, 11, 9, 10),
@@ -61,8 +61,8 @@ describe('ICT4 structure break analysis', () => {
   });
 });
 
-describe('ICT4 reference order-block analysis', () => {
-  it('uses ICT4 internal order-block defaults', () => {
+describe('ICT5 reference order-block analysis', () => {
+  it('uses reference internal order-block defaults', () => {
     expect(DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS).toEqual({
       internalLength: 5,
       swingLength: 50,

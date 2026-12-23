@@ -13,10 +13,15 @@ import { timeframeMs } from '../../src/widget/timeframe';
 import { analyzeIct2, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
 import { analyzeIct3, trendlinePrice, type Ict3Analysis, type Ict3Event, type Ict3LineKind, type Ict3Trendline } from './ict3-analysis';
 import {
+    analyzeReferenceOrderBlocks,
+    DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
     detectCandlePatternAt,
+    detectStructureBreaks,
     PATTERN_COLOR,
     PATTERN_LABEL,
     type Candle,
+    type ReferenceOrderBlock,
+    type StructureBreakEvent,
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 
@@ -26,6 +31,7 @@ export const ICT_LAYER_TYPES = {
     ict2: 'playground.ict.2',
     ict3: 'playground.ict.3',
     ict4: 'playground.ict.4',
+    ict5: 'playground.ict.5',
 } as const;
 
 export type IctLayerType = typeof ICT_LAYER_TYPES[keyof typeof ICT_LAYER_TYPES];
@@ -55,9 +61,18 @@ type LayerPayload =
     | { kind: 'ict1'; swings: SwingPoint[] }
     | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange }
     | { kind: 'ict3'; analysis: Ict3Analysis }
-    | { kind: 'ict4'; patterns: PatternMark[] };
+    | { kind: 'ict4'; patterns: PatternMark[] }
+    | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; breaks: StructureBreakEvent[] };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
+const ICT5_ORDER_BLOCK_SETTINGS = {
+    ...DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
+    maxOrderBlocks: 8,
+    lookbackDays: 7,
+    fillOpacityPercent: 17,
+    showInternal: true,
+    showSwing: false,
+};
 
 function intervalFor(timeframe: string): number {
     return timeframeMs(timeframe);
@@ -118,6 +133,15 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
                 if (name && color) patterns.push({ index, name, color });
             }
             return { kind: 'ict4', patterns };
+        }
+        case ICT_LAYER_TYPES.ict5: {
+            const candles = bars as Candle[];
+            return {
+                kind: 'ict5',
+                blocks: analyzeReferenceOrderBlocks(candles, ICT5_ORDER_BLOCK_SETTINGS)
+                    .slice(-ICT5_ORDER_BLOCK_SETTINGS.maxOrderBlocks),
+                breaks: detectStructureBreaks(candles),
+            };
         }
     }
 }
@@ -472,6 +496,69 @@ function drawIct4(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
+function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict5' }>): void {
+    const { bars } = args;
+    const { from, to } = visibleIndices(args, bars.length);
+    if (to < from) return;
+    ctx.save();
+    clipPlot(ctx, args);
+
+    for (const block of payload.blocks) {
+        if (block.sourceIndex > to || block.breakIndex > to) continue;
+        const left = xAt(args, Math.max(block.sourceIndex, from));
+        const right = xAt(args, to) + Math.max(1, args.coords.bodySpacing()) / 2;
+        if (right <= left) continue;
+        const highY = priceY(args, block.high);
+        const lowY = priceY(args, block.low);
+        const top = Math.min(highY, lowY);
+        const height = Math.max(2, Math.abs(lowY - highY));
+        const bullish = block.direction === 'bullish';
+        const color = bullish ? '#3179f5' : '#f77c80';
+        const fill = bullish ? 'rgba(49,121,245,0.17)' : 'rgba(247,124,128,0.17)';
+        ctx.fillStyle = fill;
+        ctx.fillRect(left, top, right - left, height);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, height - 1));
+        ctx.globalAlpha = 1;
+        ctx.font = PATTERN_FONT;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.fillText(bullish ? 'DEMAND' : 'SUPPLY', Math.max(left + 4, 4), top + 9);
+    }
+
+    ctx.font = PATTERN_FONT;
+    for (const event of payload.breaks.filter((item) => item.index >= from && item.index <= to).slice(-18)) {
+        const color = event.direction === 'bullish' ? '#34d399' : '#fb7185';
+        const startX = xAt(args, Math.max(event.pivotIndex, from));
+        const endX = xAt(args, event.index);
+        const y = priceY(args, event.price);
+        if (endX <= startX) continue;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(event.label === 'CHoCH' ? [4, 3] : []);
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        for (const x of [startX, endX]) {
+            ctx.beginPath();
+            ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(event.label, (startX + endX) / 2, y - 21);
+    }
+    ctx.restore();
+}
+
 class IctLayer implements RendererLayerInstance {
     private canvas: HTMLCanvasElement | null = null;
     private context: CanvasRenderingContext2D | null = null;
@@ -505,6 +592,9 @@ class IctLayer implements RendererLayerInstance {
                 break;
             case ICT_LAYER_TYPES.ict4:
                 if (payload.kind === 'ict4') drawIct4(ctx, args, payload);
+                break;
+            case ICT_LAYER_TYPES.ict5:
+                if (payload.kind === 'ict5') drawIct5(ctx, args, payload);
                 break;
         }
     }
@@ -562,6 +652,7 @@ const TITLES: Record<IctLayerType, [string, string]> = {
     [ICT_LAYER_TYPES.ict2]: ['playground.ict.2.title', 'ICT 2 — Previous-Day Break & Retest'],
     [ICT_LAYER_TYPES.ict3]: ['playground.ict.3.title', 'ICT 3 — Automatic Trendlines'],
     [ICT_LAYER_TYPES.ict4]: ['playground.ict.4.title', 'ICT 4 — Candle Names'],
+    [ICT_LAYER_TYPES.ict5]: ['playground.ict.5.title', 'ICT 5 — BOS/CHoCH & Supply/Demand'],
 };
 
 export function registerIctLayers(): void {

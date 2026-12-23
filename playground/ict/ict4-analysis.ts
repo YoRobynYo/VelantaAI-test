@@ -188,7 +188,7 @@ export interface ReferenceOrderBlockSettings {
   showSwing: boolean;
 }
 
-/** ICT4 uses these independent order-block analysis defaults. */
+/** Shared reference-style defaults used by the ICT-5 order-block layer. */
 export const DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS: ReferenceOrderBlockSettings = {
   internalLength: 5,
   swingLength: 50,
@@ -441,12 +441,12 @@ interface StructurePivot {
   price: number;
 }
 
-export const ICT4_STRUCTURE_STRENGTH = 2;
+export const ICT5_STRUCTURE_STRENGTH = 2;
 
 /** Identify close-confirmed swing breaks and classify them as BOS or CHoCH. */
 export function detectStructureBreaks(
   candles: readonly Candle[],
-  strength = ICT4_STRUCTURE_STRENGTH,
+  strength = ICT5_STRUCTURE_STRENGTH,
 ): StructureBreakEvent[] {
   if (candles.length < strength * 2 + 2) return [];
   let highPivot: StructurePivot | undefined;
