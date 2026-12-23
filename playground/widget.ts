@@ -22,6 +22,8 @@ import { playgroundStorage } from './persistence';
 import { SyntheticSessionProvider } from './session-provider';
 import { registerPlaygroundDrawings } from './custom-drawings';
 import { defineDrawing } from '../src/plugin';
+import { registerIctLayers } from './ict/layers';
+import { registerIctMenu } from './ict/menu';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
 // its last group ("Custom tools"). See custom-drawings.ts.
@@ -39,6 +41,10 @@ const storage = playgroundStorage();
 // The synthetic session market's provider; `sessionProvider.requests` lists what it was asked.
 const sessionProvider = new SyntheticSessionProvider();
 (window as unknown as { sessionProvider: SyntheticSessionProvider }).sessionProvider = sessionProvider;
+
+// Register the chart-scoped ICT menu and renderer channels before the workspace mounts.
+registerIctLayers();
+registerIctMenu();
 
 const ws = new VelaWorkspace('#chart', {
     layout: false, // SINGLE-CHART mode: one cell, no layout picker, no sync switches
