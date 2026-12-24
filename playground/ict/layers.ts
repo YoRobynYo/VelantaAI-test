@@ -11,7 +11,7 @@ import {
 } from '../../src/plugin';
 import { candleGeometry } from '../../src/renderers/native/backend/candle-lod';
 import { timeframeMs } from '../../src/widget/timeframe';
-import { analyzeIct2, ict2LondonOpenSignalIndices, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
+import { analyzeIct2, ict2London1330MarkerIndices, ict2LondonOpenSignalIndices, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
 import { analyzeIct3, trendlinePrice, type Ict3Analysis, type Ict3Event, type Ict3LineKind, type Ict3Trendline } from './ict3-analysis';
 import {
     analyzeStructure,
@@ -60,7 +60,7 @@ interface CurrentDayRange {
 type LayerPayload =
     | { kind: 'base'; lastClosedIndex: number }
     | { kind: 'ict1'; swings: SwingPoint[] }
-    | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange; goldSignalIndices: number[] }
+    | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange; goldSignalIndices: number[]; dailyTimeMarkerIndices: number[] }
     | { kind: 'ict3'; analysis: Ict3Analysis }
     | { kind: 'ict4'; patterns: PatternMark[] }
     | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis };
@@ -116,13 +116,16 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
             return { kind: 'ict1', swings: findConfirmedSwings(bars) };
         case ICT_LAYER_TYPES.ict2: {
             const interval = intervalFor(ctx.timeframe);
-            if (!ICT2_ALLOWED_INTERVALS.has(interval)) return { kind: 'ict2', analysis: { levels: [], events: [] }, goldSignalIndices: [] };
+            if (!ICT2_ALLOWED_INTERVALS.has(interval)) {
+                return { kind: 'ict2', analysis: { levels: [], events: [] }, goldSignalIndices: [], dailyTimeMarkerIndices: [] };
+            }
             const analysis = analyzeIct2(bars as Ict2Bar[], { barIntervalMs: interval });
             return {
                 kind: 'ict2',
                 analysis,
                 currentDay: latestUtcDayRange(bars),
                 goldSignalIndices: ict2LondonOpenSignalIndices(bars as Ict2Bar[], analysis, interval),
+                dailyTimeMarkerIndices: ict2London1330MarkerIndices(ctx.bars() as Ict2Bar[], interval),
             };
         }
         case ICT_LAYER_TYPES.ict3: {
@@ -397,6 +400,23 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             const eventText = ict2EventText(event);
             if (eventText) drawBadge(ctx, eventText, x, yEvent, eventColor, plotBounds);
         }
+    }
+    for (const index of payload.dailyTimeMarkerIndices) {
+        const bar = bars[index];
+        if (!bar || index < from || index > to) continue;
+        const x = xAt(args, index);
+        const starY = Math.max(bounds.top + 8, priceY(args, bar.high) - 12);
+        ctx.save();
+        ctx.font = '16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(10,15,25,0.98)';
+        ctx.strokeText('★', x, starY);
+        ctx.fillStyle = '#f2c94c';
+        ctx.fillText('★', x, starY);
+        ctx.restore();
     }
     if (args.priceStyle === 'candles') {
         for (const index of payload.goldSignalIndices) {

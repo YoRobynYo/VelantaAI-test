@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { analyzeIct2, ict2LondonOpenSignalIndices, type Ict2Bar, type Ict2Event } from '../playground/ict/ict2-analysis';
+import { analyzeIct2, ict2London1330MarkerIndices, ict2LondonOpenSignalIndices, type Ict2Bar, type Ict2Event } from '../playground/ict/ict2-analysis';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -132,5 +132,18 @@ describe('analyzeIct2', () => {
         expect(ict2LondonOpenSignalIndices(bars, analysis, 30 * 60 * 1000)).toEqual([0, 1]);
         expect(ict2LondonOpenSignalIndices(bars, analysis, HOUR)).toEqual([]);
         expect(ict2LondonOpenSignalIndices(bars, analysis, 5 * 60 * 1000)).toEqual([]);
+    });
+
+    it('marks every 13:30 London candle on 15m, including weekends and both UTC offsets', () => {
+        const bars: Ict2Bar[] = [
+            { time: Date.UTC(2026, 0, 5, 13, 30), open: 1, high: 2, low: 0, close: 1 }, // winter Monday: London = UTC
+            { time: Date.UTC(2026, 6, 4, 12, 30), open: 1, high: 2, low: 0, close: 1 }, // summer Saturday: London = UTC+1
+            { time: Date.UTC(2026, 11, 6, 13, 30), open: 1, high: 2, low: 0, close: 1 }, // winter Sunday
+            { time: Date.UTC(2026, 6, 6, 13, 30), open: 1, high: 2, low: 0, close: 1 }, // 14:30 London, not a match
+        ];
+
+        expect(ict2London1330MarkerIndices(bars, 15 * 60 * 1000)).toEqual([0, 1, 2]);
+        expect(ict2London1330MarkerIndices(bars, 30 * 60 * 1000)).toEqual([]);
+        expect(ict2London1330MarkerIndices(bars, HOUR)).toEqual([]);
     });
 });

@@ -277,6 +277,21 @@ export function analyzeIct2(
   return { levels, events: events.sort((a, b) => a.barIndex - b.barIndex) };
 }
 
+/** Mark every 15m candle that starts at 13:30 Europe/London, regardless of weekday or breakout. */
+export function ict2London1330MarkerIndices(
+  bars: readonly Ict2Bar[],
+  barIntervalMs: number,
+): number[] {
+  if (barIntervalMs !== 15 * 60 * 1000) return [];
+  const indices: number[] = [];
+  bars.forEach((bar, index) => {
+    if (!Number.isFinite(bar.time)) return;
+    const parts = Object.fromEntries(LONDON_TIME.formatToParts(bar.time).map(({ type, value }) => [type, value]));
+    if (parts.hour === '13' && parts.minute === '30') indices.push(index);
+  });
+  return indices;
+}
+
 /** Closed breakout bars that begin at 13:30 London time on a weekday. This is a
  *  visual heads-up only, not a trade signal; 1h and 5m charts are deliberately excluded. */
 export function ict2LondonOpenSignalIndices(
