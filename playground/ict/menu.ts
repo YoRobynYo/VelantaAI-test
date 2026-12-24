@@ -33,6 +33,7 @@ function menuItems(ctx: WidgetContext): MenuItemDescriptor[] {
         { type: ICT_LAYER_TYPES.ict3, label: 'ICT 3 — Automatic Trendlines', restricted: true },
         { type: ICT_LAYER_TYPES.ict4, label: 'ICT 4 — Candle Names' },
         { type: ICT_LAYER_TYPES.ict5, label: 'ICT 5 — BOS/CHoCH & Supply/Demand' },
+        { type: ICT_LAYER_TYPES.ict6, label: 'ICT 6 — Fair Value Gaps' },
     ];
     return rows.map(({ type, label, restricted }) => {
         const checked = isEnabled(ctx, type);

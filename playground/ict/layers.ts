@@ -25,6 +25,7 @@ import {
     type StructureAnalysis,
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
+import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-analysis';
 
 export const ICT_LAYER_TYPES = {
     base: 'playground.ict.base',
@@ -33,6 +34,7 @@ export const ICT_LAYER_TYPES = {
     ict3: 'playground.ict.3',
     ict4: 'playground.ict.4',
     ict5: 'playground.ict.5',
+    ict6: 'playground.ict.6',
 } as const;
 
 export type IctLayerType = typeof ICT_LAYER_TYPES[keyof typeof ICT_LAYER_TYPES];
@@ -63,7 +65,8 @@ type LayerPayload =
     | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange; goldSignalIndices: number[]; dailyTimeMarkerIndices: number[] }
     | { kind: 'ict3'; analysis: Ict3Analysis }
     | { kind: 'ict4'; patterns: PatternMark[] }
-    | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis };
+    | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis }
+    | { kind: 'ict6'; gaps: FairValueGap[] };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
 const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
@@ -153,6 +156,8 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
                 structure: analyzeStructure(candles),
             };
         }
+        case ICT_LAYER_TYPES.ict6:
+            return { kind: 'ict6', gaps: analyzeFairValueGaps(bars as FvgBar[], 60) };
     }
 }
 
@@ -706,6 +711,40 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
+function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict6' }>): void {
+    const { bars } = args;
+    const { from, to } = visibleIndices(args, bars.length);
+    if (to < from) return;
+    ctx.save();
+    clipPlot(ctx, args);
+    for (const gap of payload.gaps) {
+        if (gap.confirmedIndex > to || (gap.mitigationIndex !== undefined && gap.mitigationIndex < from)) continue;
+        const leftIndex = Math.max(from, gap.startIndex);
+        const left = xAt(args, leftIndex);
+        const touchedInView = gap.mitigationIndex !== undefined && gap.mitigationIndex <= to;
+        const right = touchedInView
+            ? xAt(args, gap.mitigationIndex)
+            : args.coords.width - 1;
+        if (!Number.isFinite(left) || !Number.isFinite(right) || right <= left) continue;
+
+        const highY = priceY(args, gap.high);
+        const lowY = priceY(args, gap.low);
+        if (!Number.isFinite(highY) || !Number.isFinite(lowY)) continue;
+        const top = Math.min(highY, lowY);
+        const height = Math.max(1, Math.abs(lowY - highY));
+        const bullish = gap.direction === 'bullish';
+        const color = bullish ? '#30c88b' : '#f36f78';
+        ctx.fillStyle = bullish ? 'rgba(48,200,139,0.16)' : 'rgba(243,111,120,0.16)';
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = touchedInView ? 0.48 : 0.9;
+        ctx.lineWidth = 1;
+        ctx.fillRect(left, top, right - left, height);
+        ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, height - 1));
+        ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+}
+
 class IctLayer implements RendererLayerInstance {
     private canvas: HTMLCanvasElement | null = null;
     private context: CanvasRenderingContext2D | null = null;
@@ -742,6 +781,9 @@ class IctLayer implements RendererLayerInstance {
                 break;
             case ICT_LAYER_TYPES.ict5:
                 if (payload.kind === 'ict5') drawIct5(ctx, args, payload);
+                break;
+            case ICT_LAYER_TYPES.ict6:
+                if (payload.kind === 'ict6') drawIct6(ctx, args, payload);
                 break;
         }
     }
@@ -800,6 +842,7 @@ const TITLES: Record<IctLayerType, [string, string]> = {
     [ICT_LAYER_TYPES.ict3]: ['playground.ict.3.title', 'ICT 3 — Automatic Trendlines'],
     [ICT_LAYER_TYPES.ict4]: ['playground.ict.4.title', 'ICT 4 — Candle Names'],
     [ICT_LAYER_TYPES.ict5]: ['playground.ict.5.title', 'ICT 5 — BOS/CHoCH & Supply/Demand'],
+    [ICT_LAYER_TYPES.ict6]: ['playground.ict.6.title', 'ICT 6 — Fair Value Gaps'],
 };
 
 export function registerIctLayers(): void {
