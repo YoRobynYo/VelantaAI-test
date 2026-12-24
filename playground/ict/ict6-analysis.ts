@@ -19,14 +19,17 @@ export interface FairValueGap {
   /** Index of the third candle, when the gap is confirmed. */
   confirmedIndex: number;
   /** First later candle whose range touches the zone, if any. */
-  mitigationIndex?: number;
+  retestIndex?: number;
+  /** First candle after the retest that closes back out in the gap's direction. */
+  reactionIndex?: number;
 }
 
 /**
  * Detect classic three-candle fair value gaps from closed OHLC bars.
  * A bullish gap exists when candle 3's low is above candle 1's high; a
- * bearish gap exists when candle 3's high is below candle 1's low. The first
- * later candle that overlaps the zone marks its first mitigation/touch.
+ * bearish gap exists when candle 3's high is below candle 1's low. A later
+ * overlap marks the retest; a subsequent close beyond the zone edge in the
+ * gap's direction marks a reaction. These are chart annotations, not signals.
  * This identifies chart areas only; it does not create trade entries or bias.
  */
 export function analyzeFairValueGaps(bars: readonly FvgBar[], maxZones = 60): FairValueGap[] {
@@ -66,7 +69,19 @@ export function analyzeFairValueGaps(bars: readonly FvgBar[], maxZones = 60): Fa
       const later = bars[laterIndex];
       if (!later || !Number.isFinite(later.high) || !Number.isFinite(later.low)) continue;
       if (later.low <= candidate.high && later.high >= candidate.low) {
-        candidate.mitigationIndex = laterIndex;
+        candidate.retestIndex = laterIndex;
+        break;
+      }
+    }
+    if (candidate.retestIndex === undefined) continue;
+    for (let laterIndex = candidate.retestIndex + 1; laterIndex < bars.length; laterIndex += 1) {
+      const later = bars[laterIndex];
+      if (!later || !Number.isFinite(later.close)) continue;
+      const reacted = candidate.direction === 'bullish'
+        ? later.close > candidate.high
+        : later.close < candidate.low;
+      if (reacted) {
+        candidate.reactionIndex = laterIndex;
         break;
       }
     }

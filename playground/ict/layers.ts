@@ -718,13 +718,20 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     if (to < from) return;
     ctx.save();
     clipPlot(ctx, args);
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const plotBounds = {
+        left: 2,
+        right: args.coords.width - 2,
+        top: args.bounds.top + 2,
+        bottom: args.bounds.top + args.bounds.height - 2,
+    };
     for (const gap of payload.gaps) {
-        if (gap.confirmedIndex > to || (gap.mitigationIndex !== undefined && gap.mitigationIndex < from)) continue;
+        if (gap.confirmedIndex > to) continue;
         const leftIndex = Math.max(from, gap.startIndex);
         const left = xAt(args, leftIndex);
-        const touchedInView = gap.mitigationIndex !== undefined && gap.mitigationIndex <= to;
-        const right = touchedInView
-            ? xAt(args, gap.mitigationIndex)
+        const retested = gap.retestIndex !== undefined && gap.retestIndex <= to;
+        const right = retested
+            ? xAt(args, gap.retestIndex!)
             : args.coords.width - 1;
         if (!Number.isFinite(left) || !Number.isFinite(right) || right <= left) continue;
 
@@ -737,11 +744,48 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         const color = bullish ? '#30c88b' : '#f36f78';
         ctx.fillStyle = bullish ? 'rgba(48,200,139,0.16)' : 'rgba(243,111,120,0.16)';
         ctx.strokeStyle = color;
-        ctx.globalAlpha = touchedInView ? 0.48 : 0.9;
+        ctx.globalAlpha = retested ? 0.48 : 0.9;
         ctx.lineWidth = 1;
         ctx.fillRect(left, top, right - left, height);
         ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), Math.max(0, height - 1));
         ctx.globalAlpha = 1;
+    }
+
+    const retestedGaps = payload.gaps
+        .filter((gap) => gap.retestIndex !== undefined && gap.retestIndex >= from && gap.retestIndex <= to)
+        .slice(-12);
+    for (const gap of retestedGaps) {
+        const index = gap.retestIndex!;
+        const bullish = gap.direction === 'bullish';
+        const color = bullish ? '#30c88b' : '#f36f78';
+        const x = xAt(args, index);
+        const y = priceY(args, bullish ? gap.high : gap.low);
+        ctx.save();
+        ctx.font = '16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(10,15,25,0.98)';
+        ctx.strokeText('★', x, y);
+        ctx.fillStyle = '#f2c94c';
+        ctx.fillText('★', x, y);
+        ctx.restore();
+        drawBadge(ctx, 'FVG RETEST', x + 8, y + (bullish ? -14 : 14), color, plotBounds);
+    }
+
+    const reactedGaps = payload.gaps
+        .filter((gap) => gap.reactionIndex !== undefined && gap.reactionIndex >= from && gap.reactionIndex <= to)
+        .slice(-12);
+    for (const gap of reactedGaps) {
+        const index = gap.reactionIndex!;
+        const bar = bars[index];
+        if (!bar) continue;
+        const bullish = gap.direction === 'bullish';
+        const color = bullish ? '#30c88b' : '#f36f78';
+        const x = xAt(args, index);
+        const y = priceY(args, bullish ? bar.high : bar.low) + (bullish ? -14 : 14);
+        drawBadge(ctx, bullish ? 'REACTION UP' : 'REACTION DOWN', x + 8, y, color, plotBounds);
     }
     ctx.restore();
 }
