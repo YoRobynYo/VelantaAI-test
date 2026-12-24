@@ -636,7 +636,6 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     };
     for (const event of payload.structure.breaks.filter((item) => item.index >= from && item.index <= to).slice(-18)) {
         const color = event.direction === 'bullish' ? '#089981' : '#F23645';
-        const eventLabel = event.direction === 'bullish' ? `${event.label} BUY` : event.label;
         const startX = xAt(args, Math.max(event.pivotIndex, from));
         const endX = xAt(args, event.index);
         const y = priceY(args, event.price);
@@ -651,7 +650,7 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        const labelWidth = Math.ceil(ctx.measureText(eventLabel).width) + 2;
+        const labelWidth = Math.ceil(ctx.measureText(event.label).width) + 2;
         const labelHeight = 12;
         const centerX = (startX + endX) / 2;
         let placed: LabelRect | undefined;
@@ -671,7 +670,7 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
         ctx.fillStyle = color;
-        ctx.fillText(eventLabel, placed.left + placed.width / 2, placed.top + 10);
+        ctx.fillText(event.label, placed.left + placed.width / 2, placed.top + 10);
     }
     ctx.restore();
 }
