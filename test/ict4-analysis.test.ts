@@ -43,20 +43,23 @@ describe('ICT5 structure break analysis', () => {
   it('classifies the first swing break as BOS and the opposite break as CHoCH', () => {
     const bars = [
       candle(0, 10, 11, 9, 10),
-      candle(1, 10, 12, 9, 11),
-      candle(2, 12, 15, 11, 14),
-      candle(3, 13, 13, 10, 11),
-      candle(4, 11, 12, 8, 10),
-      candle(5, 10, 16, 9, 16),
-      candle(6, 16, 17, 4, 14),
-      candle(7, 14, 15, 7, 13),
-      candle(8, 13, 14, 8, 12),
-      candle(9, 12, 13, 3, 3),
+      candle(1, 10, 13, 10, 12),
+      candle(2, 11, 11, 5, 7),
+      candle(3, 10, 12, 8, 10),
+      candle(4, 10, 12, 9, 10),
+      candle(5, 12, 15, 9, 12),
+      candle(6, 12, 14, 10, 12),
+      candle(7, 12, 13, 11, 12),
+      candle(8, 15, 16, 12, 16),
+      candle(9, 13, 14, 8, 12),
+      candle(10, 12, 13, 9, 11),
+      candle(11, 11, 12, 10, 11),
+      candle(12, 11, 11, 6, 7),
     ];
 
-    expect(detectStructureBreaks(bars)).toEqual([
-      { index: 5, pivotIndex: 2, price: 15, direction: 'bullish', label: 'BOS' },
-      { index: 9, pivotIndex: 6, price: 4, direction: 'bearish', label: 'CHoCH' },
+    expect(detectStructureBreaks(bars, 2)).toEqual([
+      { index: 8, pivotIndex: 5, price: 15, direction: 'bullish', label: 'BOS', kind: 'internal' },
+      { index: 12, pivotIndex: 9, price: 8, direction: 'bearish', label: 'CHoCH', kind: 'internal' },
     ]);
   });
 });

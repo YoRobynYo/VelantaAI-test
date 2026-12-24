@@ -13,15 +13,15 @@ import { timeframeMs } from '../../src/widget/timeframe';
 import { analyzeIct2, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
 import { analyzeIct3, trendlinePrice, type Ict3Analysis, type Ict3Event, type Ict3LineKind, type Ict3Trendline } from './ict3-analysis';
 import {
+    analyzeStructure,
     analyzeReferenceOrderBlocks,
     DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
     detectCandlePatternAt,
-    detectStructureBreaks,
     PATTERN_COLOR,
     PATTERN_LABEL,
     type Candle,
     type ReferenceOrderBlock,
-    type StructureBreakEvent,
+    type StructureAnalysis,
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 
@@ -62,12 +62,12 @@ type LayerPayload =
     | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange }
     | { kind: 'ict3'; analysis: Ict3Analysis }
     | { kind: 'ict4'; patterns: PatternMark[] }
-    | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; breaks: StructureBreakEvent[] };
+    | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
 const ICT5_ORDER_BLOCK_SETTINGS = {
     ...DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
-    maxOrderBlocks: 8,
+    maxOrderBlocks: 5,
     lookbackDays: 7,
     fillOpacityPercent: 17,
     showInternal: true,
@@ -140,7 +140,7 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
                 kind: 'ict5',
                 blocks: analyzeReferenceOrderBlocks(candles, ICT5_ORDER_BLOCK_SETTINGS)
                     .slice(-ICT5_ORDER_BLOCK_SETTINGS.maxOrderBlocks),
-                breaks: detectStructureBreaks(candles),
+                structure: analyzeStructure(candles),
             };
         }
     }
@@ -506,7 +506,7 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     for (const block of payload.blocks) {
         if (block.sourceIndex > to || block.breakIndex > to) continue;
         const left = xAt(args, Math.max(block.sourceIndex, from));
-        const right = xAt(args, to) + Math.max(1, args.coords.bodySpacing()) / 2;
+        const right = args.coords.width - 1;
         if (right <= left) continue;
         const highY = priceY(args, block.high);
         const lowY = priceY(args, block.low);
@@ -514,7 +514,7 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         const height = Math.max(2, Math.abs(lowY - highY));
         const bullish = block.direction === 'bullish';
         const color = bullish ? '#3179f5' : '#f77c80';
-        const fill = bullish ? 'rgba(49,121,245,0.17)' : 'rgba(247,124,128,0.17)';
+        const fill = bullish ? 'rgba(49,121,245,0.20)' : 'rgba(247,124,128,0.20)';
         ctx.fillStyle = fill;
         ctx.fillRect(left, top, right - left, height);
         ctx.strokeStyle = color;
@@ -530,31 +530,91 @@ function drawIct5(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     }
 
     ctx.font = PATTERN_FONT;
-    for (const event of payload.breaks.filter((item) => item.index >= from && item.index <= to).slice(-18)) {
-        const color = event.direction === 'bullish' ? '#34d399' : '#fb7185';
+    for (const level of payload.structure.liquidityPoints) {
+        if (level.index > to) continue;
+        const y = priceY(args, level.price);
+        if (y < args.bounds.top || y > args.bounds.top + args.bounds.height) continue;
+        const high = level.label.endsWith('High');
+        const color = high ? '#F23645' : '#089981';
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.max(0, xAt(args, Math.max(level.index, from))), y);
+        ctx.lineTo(args.coords.width, y);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = high ? 'bottom' : 'top';
+        ctx.fillStyle = color;
+        ctx.fillText(level.label, args.coords.width - 5, y + (high ? -3 : 3));
+    }
+
+    for (const level of payload.structure.equalLevels) {
+        if (level.toIndex < from || level.fromIndex > to) continue;
+        const y = priceY(args, level.price);
+        if (y < args.bounds.top || y > args.bounds.top + args.bounds.height) continue;
+        const equalHigh = level.label === 'EQH';
+        const color = equalHigh ? '#F23645' : '#089981';
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.8;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(0, xAt(args, Math.max(level.fromIndex, from))), y);
+        ctx.lineTo(Math.min(args.coords.width, xAt(args, Math.min(level.toIndex, to))), y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = equalHigh ? 'bottom' : 'top';
+        ctx.fillStyle = color;
+        ctx.fillText(level.label, xAt(args, Math.min(level.toIndex, to)), y + (equalHigh ? -3 : 3));
+    }
+
+    const labelRects: LabelRect[] = [];
+    const labelBounds = {
+        left: 2,
+        right: args.coords.width - 2,
+        top: args.bounds.top + 2,
+        bottom: args.bounds.top + args.bounds.height - 2,
+    };
+    for (const event of payload.structure.breaks.filter((item) => item.index >= from && item.index <= to).slice(-18)) {
+        const color = event.direction === 'bullish' ? '#089981' : '#F23645';
         const startX = xAt(args, Math.max(event.pivotIndex, from));
         const endX = xAt(args, event.index);
         const y = priceY(args, event.price);
         if (endX <= startX) continue;
         ctx.strokeStyle = color;
-        ctx.globalAlpha = 0.75;
-        ctx.lineWidth = 1;
-        ctx.setLineDash(event.label === 'CHoCH' ? [4, 3] : []);
+        ctx.globalAlpha = event.kind === 'swing' ? 0.9 : 0.72;
+        ctx.lineWidth = event.kind === 'swing' ? 1.3 : 1;
+        ctx.setLineDash(event.kind === 'internal' ? [4, 3] : []);
         ctx.beginPath();
         ctx.moveTo(startX, y);
         ctx.lineTo(endX, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = color;
-        for (const x of [startX, endX]) {
-            ctx.beginPath();
-            ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-        }
         ctx.globalAlpha = 1;
+        const labelWidth = Math.ceil(ctx.measureText(event.label).width) + 2;
+        const labelHeight = 12;
+        const centerX = (startX + endX) / 2;
+        let placed: LabelRect | undefined;
+        for (let lane = 0; lane < 7 && !placed; lane += 1) {
+            for (const candidateTop of [y - 19 - lane * 13, y + 7 + lane * 13]) {
+                const top = Math.max(labelBounds.top, Math.min(candidateTop, labelBounds.bottom - labelHeight));
+                const left = Math.max(labelBounds.left, Math.min(centerX - labelWidth / 2, labelBounds.right - labelWidth));
+                const candidate = { left, top, width: labelWidth, height: labelHeight };
+                if (!labelRects.some((existing) => overlaps(candidate, existing))) {
+                    placed = candidate;
+                    break;
+                }
+            }
+        }
+        if (!placed) continue;
+        labelRects.push(placed);
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(event.label, (startX + endX) / 2, y - 21);
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = color;
+        ctx.fillText(event.label, placed.left + placed.width / 2, placed.top + 10);
     }
     ctx.restore();
 }

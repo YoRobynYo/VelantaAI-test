@@ -434,6 +434,26 @@ export interface StructureBreakEvent {
   price: number;
   direction: ReferenceDirection;
   label: 'BOS' | 'CHoCH';
+  kind: 'internal' | 'swing';
+}
+
+export interface StructureLiquidityPoint {
+  index: number;
+  price: number;
+  label: 'Weak High' | 'Strong High' | 'Weak Low' | 'Strong Low';
+}
+
+export interface EqualLiquidityLevel {
+  fromIndex: number;
+  toIndex: number;
+  price: number;
+  label: 'EQH' | 'EQL';
+}
+
+export interface StructureAnalysis {
+  breaks: StructureBreakEvent[];
+  liquidityPoints: StructureLiquidityPoint[];
+  equalLevels: EqualLiquidityLevel[];
 }
 
 interface StructurePivot {
@@ -441,50 +461,182 @@ interface StructurePivot {
   price: number;
 }
 
-export const ICT5_STRUCTURE_STRENGTH = 2;
+export const ICT5_STRUCTURE_STRENGTH = 5;
+export const ICT5_SWING_STRUCTURE_STRENGTH = 50;
+const ICT5_EQUAL_STRUCTURE_STRENGTH = 3;
+const ICT5_EQUAL_THRESHOLD_ATR = 0.1;
+const ICT5_ATR_PERIOD = 200;
 
-/** Identify close-confirmed swing breaks and classify them as BOS or CHoCH. */
+interface StructureScopeAnalysis {
+  breaks: StructureBreakEvent[];
+  bias?: ReferenceDirection;
+}
+
+interface ConfirmedStructurePivot extends StructurePivot {
+  kind: 'high' | 'low';
+  confirmedIndex: number;
+}
+
+function analyzeStructureScope(
+  candles: readonly Candle[],
+  strength: number,
+  kind: StructureBreakEvent['kind'],
+): StructureScopeAnalysis {
+  if (candles.length <= strength) return { breaks: [] };
+  let leg: ReferenceDirection = 'bearish';
+  let highPivot: StructurePivot | undefined;
+  let lowPivot: StructurePivot | undefined;
+  let bias: ReferenceDirection | undefined;
+  let crossedHigh = -1;
+  let crossedLow = -1;
+  const breaks: StructureBreakEvent[] = [];
+
+  for (let index = strength; index < candles.length; index += 1) {
+    const pivotIndex = index - strength;
+    const candidate = candles[pivotIndex]!;
+    let highestFollowing = Number.NEGATIVE_INFINITY;
+    let lowestFollowing = Number.POSITIVE_INFINITY;
+    for (let following = pivotIndex + 1; following <= index; following += 1) {
+      highestFollowing = Math.max(highestFollowing, candles[following]!.high);
+      lowestFollowing = Math.min(lowestFollowing, candles[following]!.low);
+    }
+    const newHighLeg = candidate.high > highestFollowing;
+    const newLowLeg = candidate.low < lowestFollowing;
+    if (newHighLeg && leg !== 'bearish') {
+      leg = 'bearish';
+      highPivot = { index: pivotIndex, price: candidate.high };
+    } else if (newLowLeg && leg !== 'bullish') {
+      leg = 'bullish';
+      lowPivot = { index: pivotIndex, price: candidate.low };
+    }
+
+    const previous = candles[index - 1]!;
+    const current = candles[index]!;
+    if (highPivot && highPivot.index !== crossedHigh && previous.close <= highPivot.price && current.close > highPivot.price) {
+      breaks.push({
+        index,
+        pivotIndex: highPivot.index,
+        price: highPivot.price,
+        direction: 'bullish',
+        label: bias === 'bearish' ? 'CHoCH' : 'BOS',
+        kind,
+      });
+      bias = 'bullish';
+      crossedHigh = highPivot.index;
+    } else if (lowPivot && lowPivot.index !== crossedLow && previous.close >= lowPivot.price && current.close < lowPivot.price) {
+      breaks.push({
+        index,
+        pivotIndex: lowPivot.index,
+        price: lowPivot.price,
+        direction: 'bearish',
+        label: bias === 'bullish' ? 'CHoCH' : 'BOS',
+        kind,
+      });
+      bias = 'bearish';
+      crossedLow = lowPivot.index;
+    }
+  }
+  return { breaks, ...(bias ? { bias } : {}) };
+}
+
+function confirmedLegPivots(candles: readonly Candle[], strength: number): ConfirmedStructurePivot[] {
+  let leg: ReferenceDirection = 'bearish';
+  const pivots: ConfirmedStructurePivot[] = [];
+  for (let index = strength; index < candles.length; index += 1) {
+    const pivotIndex = index - strength;
+    const candidate = candles[pivotIndex]!;
+    let highestFollowing = Number.NEGATIVE_INFINITY;
+    let lowestFollowing = Number.POSITIVE_INFINITY;
+    for (let following = pivotIndex + 1; following <= index; following += 1) {
+      highestFollowing = Math.max(highestFollowing, candles[following]!.high);
+      lowestFollowing = Math.min(lowestFollowing, candles[following]!.low);
+    }
+    if (candidate.high > highestFollowing && leg !== 'bearish') {
+      leg = 'bearish';
+      pivots.push({ index: pivotIndex, price: candidate.high, kind: 'high', confirmedIndex: index });
+    } else if (candidate.low < lowestFollowing && leg !== 'bullish') {
+      leg = 'bullish';
+      pivots.push({ index: pivotIndex, price: candidate.low, kind: 'low', confirmedIndex: index });
+    }
+  }
+  return pivots;
+}
+
+function atrSeries(candles: readonly Candle[]): number[] {
+  const result = Array<number>(candles.length).fill(Number.NaN);
+  let seed = 0;
+  let atr: number | undefined;
+  for (let index = 0; index < candles.length; index += 1) {
+    const previousClose = index > 0 ? candles[index - 1]!.close : undefined;
+    const range = trueRange(candles[index]!, previousClose);
+    if (index < ICT5_ATR_PERIOD) {
+      seed += range;
+      if (index === ICT5_ATR_PERIOD - 1) {
+        atr = seed / ICT5_ATR_PERIOD;
+        result[index] = atr;
+      }
+    } else if (atr !== undefined) {
+      atr += (range - atr) / ICT5_ATR_PERIOD;
+      result[index] = atr;
+    }
+  }
+  return result;
+}
+
+function findEqualLevels(candles: readonly Candle[]): EqualLiquidityLevel[] {
+  const atr = atrSeries(candles);
+  const previous: Partial<Record<ConfirmedStructurePivot['kind'], ConfirmedStructurePivot>> = {};
+  const levels: Partial<Record<EqualLiquidityLevel['label'], EqualLiquidityLevel>> = {};
+  for (const pivot of confirmedLegPivots(candles, ICT5_EQUAL_STRUCTURE_STRENGTH)) {
+    const prior = previous[pivot.kind];
+    const tolerance = atr[pivot.confirmedIndex]! * ICT5_EQUAL_THRESHOLD_ATR;
+    if (prior && Number.isFinite(tolerance) && Math.abs(prior.price - pivot.price) < tolerance) {
+      const label = pivot.kind === 'high' ? 'EQH' : 'EQL';
+      levels[label] = {
+        fromIndex: prior.index,
+        toIndex: pivot.index,
+        price: (prior.price + pivot.price) / 2,
+        label,
+      };
+    }
+    previous[pivot.kind] = pivot;
+  }
+  return [levels.EQH, levels.EQL].filter((level): level is EqualLiquidityLevel => level !== undefined);
+}
+
+/** Analyze internal/swing BOS and CHoCH plus the related liquidity references for ICT-5. */
+export function analyzeStructure(candles: readonly Candle[]): StructureAnalysis {
+  if (candles.length === 0) return { breaks: [], liquidityPoints: [], equalLevels: [] };
+  const internal = analyzeStructureScope(candles, ICT5_STRUCTURE_STRENGTH, 'internal');
+  const swing = analyzeStructureScope(candles, ICT5_SWING_STRUCTURE_STRENGTH, 'swing');
+  const breaks = [...internal.breaks, ...swing.breaks]
+    .sort((left, right) => left.index - right.index || (left.kind === 'swing' ? 1 : -1));
+
+  let highIndex = 0;
+  let lowIndex = 0;
+  for (let index = 1; index < candles.length; index += 1) {
+    if (candles[index]!.high > candles[highIndex]!.high) highIndex = index;
+    if (candles[index]!.low < candles[lowIndex]!.low) lowIndex = index;
+  }
+  const liquidityPoints: StructureLiquidityPoint[] = [
+    {
+      index: highIndex,
+      price: candles[highIndex]!.high,
+      label: swing.bias === 'bearish' ? 'Strong High' : 'Weak High',
+    },
+    {
+      index: lowIndex,
+      price: candles[lowIndex]!.low,
+      label: swing.bias === 'bullish' ? 'Strong Low' : 'Weak Low',
+    },
+  ];
+  return { breaks, liquidityPoints, equalLevels: findEqualLevels(candles) };
+}
+
+/** Utility for tests and callers that need a single internal structure stream. */
 export function detectStructureBreaks(
   candles: readonly Candle[],
   strength = ICT5_STRUCTURE_STRENGTH,
 ): StructureBreakEvent[] {
-  if (candles.length < strength * 2 + 2) return [];
-  let highPivot: StructurePivot | undefined;
-  let lowPivot: StructurePivot | undefined;
-  let crossedHigh = -1;
-  let crossedLow = -1;
-  let bias: ReferenceDirection | undefined;
-  const events: StructureBreakEvent[] = [];
-  for (let index = strength * 2; index < candles.length; index += 1) {
-    const pivotIndex = index - strength;
-    if (pivotIndex >= strength) {
-      const candidate = candles[pivotIndex]!;
-      let swingHigh = true;
-      let swingLow = true;
-      for (let offset = 1; offset <= strength; offset += 1) {
-        const left = candles[pivotIndex - offset]!;
-        const right = candles[pivotIndex + offset]!;
-        if (candidate.high <= left.high || candidate.high < right.high) swingHigh = false;
-        if (candidate.low >= left.low || candidate.low > right.low) swingLow = false;
-      }
-      if (swingHigh) highPivot = { index: pivotIndex, price: candidate.high };
-      if (swingLow) lowPivot = { index: pivotIndex, price: candidate.low };
-    }
-    const previous = candles[index - 1]!;
-    const current = candles[index]!;
-    if (highPivot && highPivot.index !== crossedHigh && previous.close <= highPivot.price && current.close > highPivot.price) {
-      const direction = 'bullish';
-      events.push({ index, pivotIndex: highPivot.index, price: highPivot.price, direction,
-        label: bias === 'bearish' ? 'CHoCH' : 'BOS' });
-      bias = direction;
-      crossedHigh = highPivot.index;
-    } else if (lowPivot && lowPivot.index !== crossedLow && previous.close >= lowPivot.price && current.close < lowPivot.price) {
-      const direction = 'bearish';
-      events.push({ index, pivotIndex: lowPivot.index, price: lowPivot.price, direction,
-        label: bias === 'bullish' ? 'CHoCH' : 'BOS' });
-      bias = direction;
-      crossedLow = lowPivot.index;
-    }
-  }
-  return events;
+  return analyzeStructureScope(candles, strength, 'internal').breaks;
 }
