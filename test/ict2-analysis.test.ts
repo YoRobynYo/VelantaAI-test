@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { analyzeIct2, type Ict2Bar } from '../playground/ict/ict2-analysis';
+import { analyzeIct2, ict2LondonOpenSignalIndices, type Ict2Bar, type Ict2Event } from '../playground/ict/ict2-analysis';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -18,6 +18,16 @@ function priorBars(hours = Array.from({ length: 24 }, (_, i) => i)): Ict2Bar[] {
 
 function activeBar(hour: number, values: Pick<Ict2Bar, 'open' | 'high' | 'low' | 'close'>): Ict2Bar {
     return { time: ACTIVE_DAY + hour * HOUR, ...values };
+}
+
+function priorHalfHourBars(): Ict2Bar[] {
+    return Array.from({ length: 48 }, (_, index) => ({
+        time: PRIOR_DAY + index * 30 * 60 * 1000,
+        open: 100,
+        high: index === 12 ? 110 : 105,
+        low: index === 14 ? 90 : 95,
+        close: 100,
+    }));
 }
 
 describe('analyzeIct2', () => {
@@ -77,6 +87,19 @@ describe('analyzeIct2', () => {
         expect(analyzeIct2(bars, { barIntervalMs: 5 * 60 * 1000 }).levels).toEqual([]);
     });
 
+    it('accepts a fully covered prior day on the 30-minute timeframe', () => {
+        const bars = [
+            ...priorHalfHourBars(),
+            { time: ACTIVE_DAY, open: 100, high: 105, low: 95, close: 100 },
+        ];
+
+        expect(analyzeIct2(bars, { barIntervalMs: 30 * 60 * 1000 }).levels).toHaveLength(2);
+        expect(analyzeIct2(bars, { barIntervalMs: 30 * 60 * 1000 }).levels.map(({ kind, price }) => ({ kind, price }))).toEqual([
+            { kind: 'PDH', price: 110 },
+            { kind: 'PDL', price: 90 },
+        ]);
+    });
+
     it('rejects a prior day that lacks UTC-edge coverage even when its bar count is sufficient', () => {
         const bars = [
             ...priorBars(Array.from({ length: 23 }, (_, i) => i)),
@@ -84,5 +107,30 @@ describe('analyzeIct2', () => {
         ];
 
         expect(analyzeIct2(bars, { barIntervalMs: HOUR }).levels).toEqual([]);
+    });
+
+    it('flags closed breakout events on weekday 13:30 London bars for 15m and 30m only', () => {
+        const bars: Ict2Bar[] = [
+            { time: Date.UTC(2026, 0, 5, 13, 30), open: 110, high: 112, low: 109, close: 111 }, // winter: London = UTC
+            { time: Date.UTC(2026, 6, 6, 12, 30), open: 110, high: 112, low: 109, close: 111 }, // summer: London = UTC+1
+            { time: Date.UTC(2026, 6, 4, 12, 30), open: 110, high: 112, low: 109, close: 111 }, // Saturday
+            { time: Date.UTC(2026, 0, 6, 13, 30), open: 111, high: 112, low: 110, close: 111 }, // retest, not a breakout
+        ];
+        const events: Ict2Event[] = bars.map((bar, barIndex) => ({
+            activeDate: '2026-01-05',
+            kind: 'PDH',
+            direction: 'bullish',
+            event: barIndex === 3 ? 'retest' : 'level-broken',
+            levelPrice: 110,
+            barIndex,
+            barTime: bar.time,
+            markerPrice: bar.close,
+        }));
+        const analysis = { levels: [], events };
+
+        expect(ict2LondonOpenSignalIndices(bars, analysis, 15 * 60 * 1000)).toEqual([0, 1]);
+        expect(ict2LondonOpenSignalIndices(bars, analysis, 30 * 60 * 1000)).toEqual([0, 1]);
+        expect(ict2LondonOpenSignalIndices(bars, analysis, HOUR)).toEqual([]);
+        expect(ict2LondonOpenSignalIndices(bars, analysis, 5 * 60 * 1000)).toEqual([]);
     });
 });

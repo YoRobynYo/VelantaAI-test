@@ -9,8 +9,9 @@ import {
     type RendererLayerArgs,
     type RendererLayerInstance,
 } from '../../src/plugin';
+import { candleGeometry } from '../../src/renderers/native/backend/candle-lod';
 import { timeframeMs } from '../../src/widget/timeframe';
-import { analyzeIct2, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
+import { analyzeIct2, ict2LondonOpenSignalIndices, type Ict2Analysis, type Ict2Bar, type Ict2Event, type Ict2LevelSegment } from './ict2-analysis';
 import { analyzeIct3, trendlinePrice, type Ict3Analysis, type Ict3Event, type Ict3LineKind, type Ict3Trendline } from './ict3-analysis';
 import {
     analyzeStructure,
@@ -59,12 +60,13 @@ interface CurrentDayRange {
 type LayerPayload =
     | { kind: 'base'; lastClosedIndex: number }
     | { kind: 'ict1'; swings: SwingPoint[] }
-    | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange }
+    | { kind: 'ict2'; analysis: Ict2Analysis; currentDay?: CurrentDayRange; goldSignalIndices: number[] }
     | { kind: 'ict3'; analysis: Ict3Analysis }
     | { kind: 'ict4'; patterns: PatternMark[] }
     | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis };
 
-const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
+const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
+const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
 const ICT5_ORDER_BLOCK_SETTINGS = {
     ...DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
     maxOrderBlocks: 5,
@@ -114,13 +116,18 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
             return { kind: 'ict1', swings: findConfirmedSwings(bars) };
         case ICT_LAYER_TYPES.ict2: {
             const interval = intervalFor(ctx.timeframe);
-            if (!ICT2_ALLOWED_INTERVALS.has(interval)) return { kind: 'ict2', analysis: { levels: [], events: [] } };
+            if (!ICT2_ALLOWED_INTERVALS.has(interval)) return { kind: 'ict2', analysis: { levels: [], events: [] }, goldSignalIndices: [] };
             const analysis = analyzeIct2(bars as Ict2Bar[], { barIntervalMs: interval });
-            return { kind: 'ict2', analysis, currentDay: latestUtcDayRange(bars) };
+            return {
+                kind: 'ict2',
+                analysis,
+                currentDay: latestUtcDayRange(bars),
+                goldSignalIndices: ict2LondonOpenSignalIndices(bars as Ict2Bar[], analysis, interval),
+            };
         }
         case ICT_LAYER_TYPES.ict3: {
             const interval = intervalFor(ctx.timeframe);
-            if (!ICT2_ALLOWED_INTERVALS.has(interval)) return { kind: 'ict3', analysis: { swings: [], events: [], structures: [] } };
+            if (!ICT3_ALLOWED_INTERVALS.has(interval)) return { kind: 'ict3', analysis: { swings: [], events: [], structures: [] } };
             return { kind: 'ict3', analysis: analyzeIct3(bars) };
         }
         case ICT_LAYER_TYPES.ict4: {
@@ -376,6 +383,27 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 ? y + (event.direction === 'bullish' ? -14 : 14)
                 : priceY(args, event.markerPrice) + (event.direction === 'bullish' ? -14 : 14);
             drawBadge(ctx, ict2EventText(event), x, yEvent, eventColor, plotBounds);
+        }
+    }
+    if (args.priceStyle === 'candles') {
+        for (const index of payload.goldSignalIndices) {
+            const bar = bars[index];
+            if (!bar || index < from || index > to) continue;
+            const geometry = candleGeometry(xAt(args, index), coords.bodySpacing(), coords.dpr);
+            const highY = priceY(args, bar.high);
+            const lowY = priceY(args, bar.low);
+            const openY = priceY(args, bar.open);
+            const closeY = priceY(args, bar.close);
+            const top = Math.min(openY, closeY);
+            const height = Math.max(1 / coords.dpr, Math.abs(closeY - openY));
+            ctx.strokeStyle = '#f2c94c';
+            ctx.fillStyle = '#f2c94c';
+            ctx.lineWidth = geometry.wickW;
+            ctx.beginPath();
+            ctx.moveTo(geometry.center, highY);
+            ctx.lineTo(geometry.center, lowY);
+            ctx.stroke();
+            ctx.fillRect(geometry.bodyX, top, geometry.bodyW, height);
         }
     }
     ctx.restore();

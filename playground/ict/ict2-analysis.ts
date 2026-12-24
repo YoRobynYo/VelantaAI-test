@@ -1,5 +1,13 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_BAR_INTERVAL_MS = 60 * 60 * 1000;
+const ICT2_SIGNAL_INTERVALS = new Set([15 * 60 * 1000, 30 * 60 * 1000]);
+const LONDON_TIME = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
 export interface Ict2Bar {
   time: number;
@@ -115,7 +123,7 @@ function hasFullPriorUtcDay(group: UtcDayGroup, minimumBars: number, intervalMs:
   if (firstTime === undefined || lastTime === undefined) return false;
 
   // Coinbase crypto is 24/7. Check both day edges and most of the expected
-  // bars, using the selected 1h, 15m, or 5m interval as the coverage standard.
+  // bars, using the selected 1h, 30m, 15m, or 5m interval as the coverage standard.
   const edgeAllowance = Math.max(1, intervalMs);
   const beginsNearUtcOpen = firstTime <= group.startTime + edgeAllowance;
   const reachesNearUtcClose = lastTime >= group.startTime + DAY_MS - edgeAllowance;
@@ -198,7 +206,7 @@ function traceLevel(options: TraceOptions): TraceResult {
 }
 
 /**
- * Build the line-anchored sequence for 1h, 15m, or 5m crypto charts. Reference
+ * Build the line-anchored sequence for 1h, 30m, 15m, or 5m crypto charts. Reference
  * levels come from the previous complete UTC day. Pass closed candles only and
  * supply the selected bar interval.
  */
@@ -267,4 +275,23 @@ export function analyzeIct2(
   }
 
   return { levels, events: events.sort((a, b) => a.barIndex - b.barIndex) };
+}
+
+/** Closed breakout bars that begin at 13:30 London time on a weekday. This is a
+ *  visual heads-up only, not a trade signal; 1h and 5m charts are deliberately excluded. */
+export function ict2LondonOpenSignalIndices(
+  bars: readonly Ict2Bar[],
+  analysis: Ict2Analysis,
+  barIntervalMs: number,
+): number[] {
+  if (!ICT2_SIGNAL_INTERVALS.has(barIntervalMs)) return [];
+  const breakIndices = new Set(analysis.events
+    .filter((event) => event.event === 'level-broken')
+    .map((event) => event.barIndex));
+  return [...breakIndices].filter((index) => {
+    const bar = bars[index];
+    if (!bar) return false;
+    const parts = Object.fromEntries(LONDON_TIME.formatToParts(bar.time).map(({ type, value }) => [type, value]));
+    return parts.weekday !== 'Sat' && parts.weekday !== 'Sun' && parts.hour === '13' && parts.minute === '30';
+  }).sort((a, b) => a - b);
 }

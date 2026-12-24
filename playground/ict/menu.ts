@@ -5,7 +5,8 @@ import type { WidgetContext } from '../../src/widget/contributions';
 import { timeframeMs } from '../../src/widget/timeframe';
 import { ICT_LAYER_TYPES, type IctLayerType } from './layers';
 
-const ICT2_3_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
+const ICT2_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
+const ICT3_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
 const ACTION_ID = 'playground.ict.layers';
 
 interface MenuState {
@@ -17,12 +18,14 @@ function isEnabled(ctx: WidgetContext, type: IctLayerType): boolean {
     return ctx.chart.presentNativeIndicators().includes(type);
 }
 
-function supportedForTimeframe(ctx: WidgetContext): boolean {
-    return ICT2_3_INTERVALS.has(timeframeMs(ctx.timeframe));
+function supportedForTimeframe(ctx: WidgetContext, type: IctLayerType): boolean {
+    const interval = timeframeMs(ctx.timeframe);
+    if (type === ICT_LAYER_TYPES.ict2) return ICT2_INTERVALS.has(interval);
+    if (type === ICT_LAYER_TYPES.ict3) return ICT3_INTERVALS.has(interval);
+    return true;
 }
 
 function menuItems(ctx: WidgetContext): MenuItemDescriptor[] {
-    const supported = supportedForTimeframe(ctx);
     const rows: Array<{ type: IctLayerType; label: string; restricted?: boolean }> = [
         { type: ICT_LAYER_TYPES.base, label: 'ICT Base' },
         { type: ICT_LAYER_TYPES.ict1, label: 'ICT 1 — Neon Swings' },
@@ -33,9 +36,11 @@ function menuItems(ctx: WidgetContext): MenuItemDescriptor[] {
     ];
     return rows.map(({ type, label, restricted }) => {
         const checked = isEnabled(ctx, type);
-        const unavailable = Boolean(restricted && !supported && !checked);
+        const unavailable = Boolean(restricted && !supportedForTimeframe(ctx, type) && !checked);
         const title = unavailable
-            ? textOf(ctx.i18n, msg('playground.ict.layers.timeframeHint', 'Available on 5-minute, 15-minute, and 1-hour charts.'))
+            ? type === ICT_LAYER_TYPES.ict2
+                ? textOf(ctx.i18n, msg('playground.ict.layers.ict2TimeframeHint', 'Available on 5-minute, 15-minute, 30-minute, and 1-hour charts.'))
+                : textOf(ctx.i18n, msg('playground.ict.layers.ict3TimeframeHint', 'Available on 5-minute, 15-minute, and 1-hour charts.'))
             : undefined;
         return {
             id: type,
