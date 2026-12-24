@@ -344,8 +344,34 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         drawBadge(ctx, level.kind, 4, y + (level.kind === 'PDH' ? -11 : 11), color, plotBounds);
         for (const event of eventsForLevel(payload.analysis.events, level)) {
             if (event.barIndex < from || event.barIndex > to) continue;
-            const x = xAt(args, event.barIndex) + 5;
+            const eventX = xAt(args, event.barIndex);
+            const x = eventX + 8;
             const eventColor = event.event === 'failed' ? ICT2_EVENT_COLORS.failed : ICT2_EVENT_COLORS[event.direction];
+            const markerPrice = event.event === 'retest' ? level.price : event.markerPrice;
+            const markerY = priceY(args, markerPrice);
+            if (event.event === 'level-broken') {
+                ctx.strokeStyle = eventColor;
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([2, 2]);
+                ctx.beginPath();
+                ctx.moveTo(eventX, y);
+                ctx.lineTo(eventX, markerY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+            if (event.event === 'level-broken' || event.event === 'retest' || event.event === 'breakout') {
+                ctx.beginPath();
+                ctx.arc(eventX, markerY, 6, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(10,15,25,0.96)';
+                ctx.fill();
+                ctx.strokeStyle = eventColor;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(eventX, markerY, 2, 0, Math.PI * 2);
+                ctx.fillStyle = eventColor;
+                ctx.fill();
+            }
             const yEvent = event.event === 'retest'
                 ? y + (event.direction === 'bullish' ? -14 : 14)
                 : priceY(args, event.markerPrice) + (event.direction === 'bullish' ? -14 : 14);
