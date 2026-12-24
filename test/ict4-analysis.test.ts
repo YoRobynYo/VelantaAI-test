@@ -27,6 +27,22 @@ describe('ICT4 candle pattern analysis', () => {
     expect(PATTERN_COLOR[result.pattern]).toBe('#22d3ee');
   });
 
+  it('recognizes a small-body Doji and exposes its neutral label and color', () => {
+    const result = detectCandlePatternAt([candle(0, 10, 11, 9, 10.1)], 0);
+
+    expect(result.pattern).toBe('doji');
+    expect(PATTERN_LABEL[result.pattern]).toBe('Doji');
+    expect(PATTERN_COLOR[result.pattern]).toBe('#e2e8f0');
+  });
+
+  it('recognizes a Spinning Top with a small body and upper and lower shadows', () => {
+    const result = detectCandlePatternAt([candle(0, 10.5, 13, 9.5, 11.5)], 0);
+
+    expect(result.pattern).toBe('spinning-top');
+    expect(PATTERN_LABEL[result.pattern]).toBe('Spinning Top');
+    expect(PATTERN_COLOR[result.pattern]).toBe('#94a3b8');
+  });
+
   it('recognizes a decisive bullish engulfing candle', () => {
     const bars = [
       candle(0, 12, 12.5, 9.5, 10),

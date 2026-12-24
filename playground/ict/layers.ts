@@ -518,6 +518,7 @@ function drawIct3(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
 interface LabelRect { left: number; top: number; width: number; height: number }
 const PATTERN_FONT = '600 10px system-ui, -apple-system, "Segoe UI", sans-serif';
 const LABEL_CLEARANCE = 4;
+const PATTERN_LABEL_GAP = 50;
 
 function overlaps(a: LabelRect, b: LabelRect): boolean {
     return a.left < b.left + b.width + LABEL_CLEARANCE &&
@@ -564,7 +565,7 @@ function drawIct4(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             const offset = xOffsets[lane]! * Math.max(12, width * 0.55);
             const left = Math.max(2, Math.min(x + offset - width / 2, args.coords.width - width - 2));
             for (let step = 0; step < 6; step += 1) {
-                const top = highY - 30 - height - step * (height + LABEL_CLEARANCE);
+                const top = highY - PATTERN_LABEL_GAP - height - step * (height + LABEL_CLEARANCE);
                 if (top < 2) continue;
                 const candidate = { left, top, width, height };
                 if (!occupied.some((other) => overlaps(candidate, other))) {

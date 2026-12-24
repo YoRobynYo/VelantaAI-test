@@ -18,6 +18,8 @@ export type CandlePattern =
   | 'evening-star'
   | 'bullish-marubozu'
   | 'bearish-marubozu'
+  | 'doji'
+  | 'spinning-top'
   | 'none';
 
 export interface CandleAnatomy {
@@ -38,6 +40,8 @@ export interface CandlePatternResult {
 
 const EPSILON = 1e-12;
 const MARUBOZU_MAX_WICK_RATIO = 0.1;
+const DOJI_MAX_BODY_RATIO = 0.1;
+const SPINNING_TOP_MAX_BODY_RATIO = 0.35;
 const STAR_MAX_MIDDLE_BODY_RATIO = 0.35;
 const STAR_MIN_OUTER_BODY_RATIO = 0.5;
 const STAR_MAX_MIDDLE_VS_FIRST_BODY = 0.5;
@@ -69,6 +73,7 @@ function detectSingleCandle(candle: Candle): CandlePatternResult {
     anatomy.lowerWick / anatomy.range <= MARUBOZU_MAX_WICK_RATIO;
   if (marubozu && anatomy.bullish) return { pattern: 'bullish-marubozu', anatomy };
   if (marubozu && anatomy.bearish) return { pattern: 'bearish-marubozu', anatomy };
+  if (anatomy.bodyRatio <= DOJI_MAX_BODY_RATIO) return { pattern: 'doji', anatomy };
 
   const lowerWickShape = anatomy.lowerWick >= Math.max(anatomy.body * 2, EPSILON) &&
     anatomy.upperWick <= Math.max(anatomy.body, EPSILON) && anatomy.closePosition >= 0.65;
@@ -79,6 +84,9 @@ function detectSingleCandle(candle: Candle): CandlePatternResult {
     anatomy.lowerWick <= Math.max(anatomy.body, EPSILON);
   if (upperWickShape && anatomy.closePosition <= 0.35) return { pattern: 'shooting-star', anatomy };
   if (upperWickShape && anatomy.closePosition >= 0.35) return { pattern: 'inverted-hammer', anatomy };
+  const spinningTop = anatomy.bodyRatio <= SPINNING_TOP_MAX_BODY_RATIO &&
+    anatomy.upperWick >= anatomy.body && anatomy.lowerWick >= anatomy.body;
+  if (spinningTop) return { pattern: 'spinning-top', anatomy };
   return { pattern: 'none', anatomy };
 }
 
@@ -154,6 +162,8 @@ export const PATTERN_LABEL: Partial<Record<CandlePattern, string>> = {
   'evening-star': 'Evening Star',
   'bullish-marubozu': 'Marubozu',
   'bearish-marubozu': 'Marubozu',
+  doji: 'Doji',
+  'spinning-top': 'Spinning Top',
 };
 
 export const PATTERN_COLOR: Partial<Record<CandlePattern, string>> = {
@@ -167,6 +177,8 @@ export const PATTERN_COLOR: Partial<Record<CandlePattern, string>> = {
   'evening-star': '#fb7185',
   'bullish-marubozu': '#16a34a',
   'bearish-marubozu': '#dc2626',
+  doji: '#e2e8f0',
+  'spinning-top': '#94a3b8',
 };
 
 export type ReferenceStructureKind = 'internal' | 'swing';
