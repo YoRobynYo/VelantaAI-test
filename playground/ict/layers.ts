@@ -718,13 +718,6 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     if (to < from) return;
     ctx.save();
     clipPlot(ctx, args);
-    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const plotBounds = {
-        left: 2,
-        right: args.coords.width - 2,
-        top: args.bounds.top + 2,
-        bottom: args.bounds.top + args.bounds.height - 2,
-    };
     for (const gap of payload.gaps) {
         if (gap.confirmedIndex > to) continue;
         const leftIndex = Math.max(from, gap.startIndex);
@@ -756,10 +749,8 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         .slice(-12);
     for (const gap of retestedGaps) {
         const index = gap.retestIndex!;
-        const bullish = gap.direction === 'bullish';
-        const color = bullish ? '#30c88b' : '#f36f78';
         const x = xAt(args, index);
-        const y = priceY(args, bullish ? gap.high : gap.low);
+        const y = priceY(args, gap.direction === 'bullish' ? gap.high : gap.low);
         ctx.save();
         ctx.font = '16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
@@ -771,7 +762,6 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.fillStyle = '#f2c94c';
         ctx.fillText('★', x, y);
         ctx.restore();
-        drawBadge(ctx, 'FVG RETEST', x + 8, y + (bullish ? -14 : 14), color, plotBounds);
     }
 
     const reactedGaps = payload.gaps
@@ -785,7 +775,17 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         const color = bullish ? '#30c88b' : '#f36f78';
         const x = xAt(args, index);
         const y = priceY(args, bullish ? bar.high : bar.low) + (bullish ? -14 : 14);
-        drawBadge(ctx, bullish ? 'REACTION UP' : 'REACTION DOWN', x + 8, y, color, plotBounds);
+        ctx.save();
+        ctx.font = '16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(10,15,25,0.98)';
+        ctx.strokeText('★', x, y);
+        ctx.fillStyle = color;
+        ctx.fillText('★', x, y);
+        ctx.restore();
     }
     ctx.restore();
 }
