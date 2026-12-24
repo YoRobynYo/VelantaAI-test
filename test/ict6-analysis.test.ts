@@ -22,7 +22,7 @@ describe('ICT6 fair value gap analysis', () => {
     const bars = [bar(12, 10), bar(11, 8), bar(9, 7), bar(10, 9.5)];
 
     expect(analyzeFairValueGaps(bars)).toEqual([
-      { direction: 'bearish', low: 9, high: 10, startIndex: 0, confirmedIndex: 2, retestIndex: 3 },
+      { direction: 'bearish', low: 9, high: 10, startIndex: 0, confirmedIndex: 2, retestIndex: 3, completedIndex: 3 },
     ]);
   });
 
@@ -52,6 +52,42 @@ describe('ICT6 fair value gap analysis', () => {
     expect(analyzeFairValueGaps(bars)).toEqual([
       { direction: 'bearish', low: 9, high: 10, startIndex: 0, confirmedIndex: 2, retestIndex: 3, reactionIndex: 4 },
     ]);
+  });
+
+  it('marks a bullish FVG complete when a later candle reaches its lower edge', () => {
+    const bars = [
+      bar(10, 8),
+      bar(13, 9),
+      bar(12, 11),
+      bar(11.2, 10.5),
+      bar(12, 10.7, 11.5),
+      bar(10.5, 9.8),
+    ];
+
+    expect(analyzeFairValueGaps(bars)[0]).toMatchObject({
+      direction: 'bullish',
+      retestIndex: 3,
+      reactionIndex: 4,
+      completedIndex: 5,
+    });
+  });
+
+  it('marks a bearish FVG complete when a later candle reaches its upper edge', () => {
+    const bars = [
+      bar(12, 10),
+      bar(11, 8),
+      bar(9, 7),
+      bar(9.5, 8.5, 9.3),
+      bar(9.1, 8, 8.5),
+      bar(10.2, 9.5),
+    ];
+
+    expect(analyzeFairValueGaps(bars)[0]).toMatchObject({
+      direction: 'bearish',
+      retestIndex: 3,
+      reactionIndex: 4,
+      completedIndex: 5,
+    });
   });
 
   it('requires strict wick separation and does not mark a candle that stops short as a retest', () => {

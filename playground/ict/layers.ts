@@ -745,7 +745,8 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     }
 
     const retestedGaps = payload.gaps
-        .filter((gap) => gap.retestIndex !== undefined && gap.retestIndex >= from && gap.retestIndex <= to)
+        .filter((gap) => gap.retestIndex !== undefined && gap.retestIndex >= from && gap.retestIndex <= to
+            && (gap.completedIndex === undefined || gap.completedIndex > to))
         .slice(-12);
     for (const gap of retestedGaps) {
         const index = gap.retestIndex!;
@@ -765,7 +766,8 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     }
 
     const reactedGaps = payload.gaps
-        .filter((gap) => gap.reactionIndex !== undefined && gap.reactionIndex >= from && gap.reactionIndex <= to)
+        .filter((gap) => gap.reactionIndex !== undefined && gap.reactionIndex >= from && gap.reactionIndex <= to
+            && (gap.completedIndex === undefined || gap.completedIndex > to))
         .slice(-12);
     for (const gap of reactedGaps) {
         const index = gap.reactionIndex!;

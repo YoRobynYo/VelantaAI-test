@@ -20,6 +20,8 @@ export interface FairValueGap {
   confirmedIndex: number;
   /** First later candle whose range touches the zone, if any. */
   retestIndex?: number;
+  /** First candle after the retest that reaches the far edge and fills the zone. */
+  completedIndex?: number;
   /** First candle after the retest that closes back out in the gap's direction. */
   reactionIndex?: number;
 }
@@ -29,7 +31,8 @@ export interface FairValueGap {
  * A bullish gap exists when candle 3's low is above candle 1's high; a
  * bearish gap exists when candle 3's high is below candle 1's low. A later
  * overlap marks the retest; a subsequent close beyond the zone edge in the
- * gap's direction marks a reaction. These are chart annotations, not signals.
+ * gap's direction marks a reaction. Reaching the far edge completes the FVG.
+ * These are chart annotations, not signals.
  * This identifies chart areas only; it does not create trade entries or bias.
  */
 export function analyzeFairValueGaps(bars: readonly FvgBar[], maxZones = 60): FairValueGap[] {
@@ -74,6 +77,17 @@ export function analyzeFairValueGaps(bars: readonly FvgBar[], maxZones = 60): Fa
       }
     }
     if (candidate.retestIndex === undefined) continue;
+    for (let laterIndex = candidate.retestIndex; laterIndex < bars.length; laterIndex += 1) {
+      const later = bars[laterIndex];
+      if (!later || !Number.isFinite(later.high) || !Number.isFinite(later.low)) continue;
+      const filled = candidate.direction === 'bullish'
+        ? later.low <= candidate.low
+        : later.high >= candidate.high;
+      if (filled) {
+        candidate.completedIndex = laterIndex;
+        break;
+      }
+    }
     for (let laterIndex = candidate.retestIndex + 1; laterIndex < bars.length; laterIndex += 1) {
       const later = bars[laterIndex];
       if (!later || !Number.isFinite(later.close)) continue;
