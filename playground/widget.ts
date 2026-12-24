@@ -61,10 +61,10 @@ const ws = new VelaWorkspace('#chart', {
     providers: { binance: () => new BinanceProvider(), synthetic: () => sessionProvider },
     engines: { demo: () => new DemoEngine() }, // swap for `pine: () => new PineWorkerEngine()` (see the header)
     defaultLanguage: 'demo', // scripts added without a `language` run on the engine above
-    // Pin ICT Layers as its own top-bar dropdown before Indicators; it is not part of the
+    // Pin ICT Layers as its own top-bar dropdown after Undo/Redo; it is not part of the
     // built-in indicator picker or the generic actions overflow.
     topbar: {
-        left: ['symbol', 'compare', 'timeframes', 'style', 'layout', 'playground.ict.layers', 'indicators', 'actions', 'undo-redo'],
+        left: ['symbol', 'compare', 'timeframes', 'style', 'layout', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers'],
         right: ['actions', 'alerts', 'panels', 'screenshot', 'fullscreen'],
     },
     // No script manifest: the indicators dialog lists the built-in catalog only. Scripts
