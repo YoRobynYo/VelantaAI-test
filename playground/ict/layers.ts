@@ -320,10 +320,12 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             drawBadge(ctx, label, plotRight - 44, y + offset, color, plotBounds);
         }
     }
-    const latestDate = payload.analysis.levels[payload.analysis.levels.length - 1]?.activeDate;
-    const levels = payload.analysis.levels.filter((level) => level.activeDate === latestDate);
+    const levels = payload.analysis.levels.filter((level) => level.endIndex >= from && level.startIndex <= to);
     for (const level of levels) {
-        if (level.endIndex < from || level.startIndex > to) continue;
+        const segmentStart = Math.max(level.startIndex, from);
+        const segmentEnd = Math.min(level.endIndex, to);
+        const xStart = Math.max(0, xAt(args, segmentStart));
+        const xEnd = Math.min(plotRight, xAt(args, segmentEnd));
         const y = priceY(args, level.price);
         if (y < bounds.top || y > bounds.top + bounds.height) continue;
         const color = ICT2_LEVEL_COLORS[level.kind];
@@ -331,8 +333,8 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.lineWidth = 1.25;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(plotRight, y);
+        ctx.moveTo(xStart, y);
+        ctx.lineTo(xEnd, y);
         ctx.stroke();
         ctx.setLineDash([]);
         if (level.phase === 'waiting-breakout' || level.phase === 'completed') {
@@ -348,7 +350,7 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 ctx.stroke();
             }
         }
-        drawBadge(ctx, level.kind, 4, y + (level.kind === 'PDH' ? -11 : 11), color, plotBounds);
+        drawBadge(ctx, level.kind, xStart + 4, y + (level.kind === 'PDH' ? -11 : 11), color, plotBounds);
         for (const event of eventsForLevel(payload.analysis.events, level)) {
             if (event.barIndex < from || event.barIndex > to) continue;
             const eventX = xAt(args, event.barIndex);
