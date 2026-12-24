@@ -277,7 +277,7 @@ function drawBadge(
 function ict2EventText(event: Ict2Event): string {
     if (event.event === 'level-broken') return `${event.kind} BRK`;
     if (event.event === 'retest') return `${event.kind} RETEST`;
-    if (event.event === 'breakout') return event.direction === 'bullish' ? 'BUY' : 'SELL';
+    if (event.event === 'breakout') return event.direction === 'bearish' ? 'SELL' : '';
     return `${event.kind} FAIL`;
 }
 
@@ -320,12 +320,9 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             drawBadge(ctx, label, plotRight - 44, y + offset, color, plotBounds);
         }
     }
-    const levels = payload.analysis.levels.filter((level) => level.endIndex >= from && level.startIndex <= to);
+    const latestDate = payload.analysis.levels[payload.analysis.levels.length - 1]?.activeDate;
+    const levels = payload.analysis.levels.filter((level) => level.activeDate === latestDate);
     for (const level of levels) {
-        const segmentStart = Math.max(level.startIndex, from);
-        const segmentEnd = Math.min(level.endIndex, to);
-        const xStart = Math.max(0, xAt(args, segmentStart));
-        const xEnd = Math.min(plotRight, xAt(args, segmentEnd));
         const y = priceY(args, level.price);
         if (y < bounds.top || y > bounds.top + bounds.height) continue;
         const color = ICT2_LEVEL_COLORS[level.kind];
@@ -333,8 +330,8 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.lineWidth = 1.25;
         ctx.setLineDash([6, 4]);
         ctx.beginPath();
-        ctx.moveTo(xStart, y);
-        ctx.lineTo(xEnd, y);
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotRight, y);
         ctx.stroke();
         ctx.setLineDash([]);
         if (level.phase === 'waiting-breakout' || level.phase === 'completed') {
@@ -350,9 +347,10 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 ctx.stroke();
             }
         }
-        drawBadge(ctx, level.kind, xStart + 4, y + (level.kind === 'PDH' ? -11 : 11), color, plotBounds);
+        drawBadge(ctx, level.kind, 4, y + (level.kind === 'PDH' ? -11 : 11), color, plotBounds);
         for (const event of eventsForLevel(payload.analysis.events, level)) {
             if (event.barIndex < from || event.barIndex > to) continue;
+            if (event.event === 'breakout' && event.direction === 'bullish') continue;
             const eventX = xAt(args, event.barIndex);
             const x = eventX + 8;
             const eventColor = event.event === 'failed' ? ICT2_EVENT_COLORS.failed : ICT2_EVENT_COLORS[event.direction];
@@ -368,7 +366,19 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 ctx.stroke();
                 ctx.setLineDash([]);
             }
-            if (event.event === 'level-broken' || event.event === 'retest' || event.event === 'breakout') {
+            if (event.event === 'retest') {
+                ctx.save();
+                ctx.font = '16px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = 'rgba(10,15,25,0.98)';
+                ctx.strokeText('★', eventX, markerY);
+                ctx.fillStyle = '#f2c94c';
+                ctx.fillText('★', eventX, markerY);
+                ctx.restore();
+            } else if (event.event === 'level-broken' || (event.event === 'breakout' && event.direction === 'bearish')) {
                 ctx.beginPath();
                 ctx.arc(eventX, markerY, 6, 0, Math.PI * 2);
                 ctx.fillStyle = 'rgba(10,15,25,0.96)';
@@ -384,7 +394,8 @@ function drawIct2(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             const yEvent = event.event === 'retest'
                 ? y + (event.direction === 'bullish' ? -14 : 14)
                 : priceY(args, event.markerPrice) + (event.direction === 'bullish' ? -14 : 14);
-            drawBadge(ctx, ict2EventText(event), x, yEvent, eventColor, plotBounds);
+            const eventText = ict2EventText(event);
+            if (eventText) drawBadge(ctx, eventText, x, yEvent, eventColor, plotBounds);
         }
     }
     if (args.priceStyle === 'candles') {
