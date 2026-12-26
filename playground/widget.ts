@@ -24,6 +24,7 @@ import { registerPlaygroundDrawings } from './custom-drawings';
 import { defineDrawing } from '../src/plugin';
 import { registerIctLayers } from './ict/layers';
 import { registerIctMenu } from './ict/menu';
+import { registerTradeTicket } from './trade-ticket';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
 // its last group ("Custom tools"). See custom-drawings.ts.
@@ -45,6 +46,7 @@ const sessionProvider = new SyntheticSessionProvider();
 // Register the chart-scoped ICT menu and renderer channels before the workspace mounts.
 registerIctLayers();
 registerIctMenu();
+registerTradeTicket();
 
 const ws = new VelaWorkspace('#chart', {
     layout: false, // SINGLE-CHART mode: one cell, no layout picker, no sync switches
@@ -52,6 +54,7 @@ const ws = new VelaWorkspace('#chart', {
     timeframe: '60',
     live: true,
     theme: 'dark',
+    sidebar: true,
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
     storage,
@@ -115,6 +118,9 @@ const ws = new VelaWorkspace('#chart', {
     //                                 //  action's ID instead pins it at that spot. An explicit
     //                                 //  list is the side's complete (and frozen) contract.
 });
+
+// Start with the Trade panel open; its right-rail button can close or reopen it.
+ws.context().togglePanel('playground.trade-ticket', true);
 
 void ws.chart.ready().then(() => console.log('[vela-dev] chart ready'));
 
