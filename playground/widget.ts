@@ -54,6 +54,7 @@ const ws = new VelaWorkspace('#chart', {
     timeframe: '60',
     live: true,
     theme: 'dark',
+    currentPriceLine: false, // The paper plan paints a short, fixed stub; keep the axis price tag.
     sidebar: true,
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
@@ -83,7 +84,7 @@ const ws = new VelaWorkspace('#chart', {
     // priceStyle: 'candles',          // 'candles'|'bars'|'line'|'linemarkers'|'stepline'|'area'|'baseline'|'columns'|'heikinashi' or a registered chart-type id
     // volume: true,                   // the built-in volume columns (native indicator); false opts out
     // logScale: false,                // logarithmic price scale
-    // currentPriceLine: true,         // dashed line + axis chip at the latest price
+    // currentPriceLine: false,        // hide the native full-width line; retain the last-price axis tag
     // upColor: '#089981',             // bullish candles (default: the palette's bullish green)
     // downColor: '#f23645',           // bearish candles (default: the palette's bearish red)
     // glow: 0,                        // neon glow on line series, 0..~0.6 — WebGL2 backend only
@@ -118,6 +119,10 @@ const ws = new VelaWorkspace('#chart', {
     //                                 //  action's ID instead pins it at that spot. An explicit
     //                                 //  list is the side's complete (and frozen) contract.
 });
+
+// A restored chart document can override constructor seeds; keep the native full-width line off
+// so the paper plan's own short fixed stub is the only current-price line in this playground.
+ws.chart.renderer.set('currentPriceLine', false);
 
 // Start with the Trade panel open; its right-rail button can close or reopen it.
 ws.context().togglePanel('playground.trade-ticket', true);

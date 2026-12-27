@@ -72,11 +72,18 @@ function positive(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
+/** Convert a user-entered quote-currency value (e.g. $100) into base units at the order price. */
+export function paperQuantityForNotional(notional: number, price: number): number {
+    if (!positive(notional)) throw new Error('Trade value must be greater than zero.');
+    if (!positive(price)) throw new Error('Order price must be greater than zero.');
+    return notional / price;
+}
+
 function positionSign(position: PaperPosition): 1 | -1 {
     return position.side === 'long' ? 1 : -1;
 }
 
-function validateBracket(side: Side, entry: number, stopLoss?: number, takeProfit?: number): void {
+export function validatePaperBracketLevels(side: Side, entry: number, stopLoss?: number, takeProfit?: number): void {
     if (stopLoss !== undefined && !positive(stopLoss)) throw new Error('Stop loss must be a positive price.');
     if (takeProfit !== undefined && !positive(takeProfit)) throw new Error('Take profit must be a positive price.');
     if (stopLoss !== undefined && (side === 'buy' ? stopLoss >= entry : stopLoss <= entry)) {
@@ -122,7 +129,7 @@ function fillEntry(
     // A pending limit has already reserved its notional. Release that reservation before
     // checking the fill, or the order would appear to have no remaining buying power.
     const availableAccount = account.pending ? { ...account, pending: null } : account;
-    validateBracket(order.side, price, order.stopLoss, order.takeProfit);
+    validatePaperBracketLevels(order.side, price, order.stopLoss, order.takeProfit);
     assertAffordable(availableAccount, order.quantity, price, price);
     const cash = account.cash + (order.side === 'buy' ? -1 : 1) * order.quantity * price;
     return {
@@ -152,7 +159,7 @@ export function placePaperOrder(account: PaperAccount, input: PaperOrderInput): 
     if (input.type === 'market') {
         const bar = input.bar;
         if (!bar || !positive(bar.close)) throw new Error('Waiting for a valid chart candle close.');
-        validateBracket(input.side, bar.close, input.stopLoss, input.takeProfit);
+        validatePaperBracketLevels(input.side, bar.close, input.stopLoss, input.takeProfit);
         return fillEntry(account, {
             symbol: input.symbol,
             side: input.side,
@@ -163,7 +170,7 @@ export function placePaperOrder(account: PaperAccount, input: PaperOrderInput): 
     }
 
     if (!positive(input.price)) throw new Error('Limit price must be greater than zero.');
-    validateBracket(input.side, input.price, input.stopLoss, input.takeProfit);
+    validatePaperBracketLevels(input.side, input.price, input.stopLoss, input.takeProfit);
     assertAffordable(account, input.quantity, input.price, input.bar?.close);
 
     const order: PendingPaperOrder = {
@@ -231,14 +238,14 @@ export function setPaperBrackets(
     const next = { ...position };
     if (Object.prototype.hasOwnProperty.call(patch, 'stopLoss')) {
         if (patch.stopLoss != null) {
-            validateBracket(position.side === 'long' ? 'buy' : 'sell', position.entryPrice, patch.stopLoss, undefined);
+            validatePaperBracketLevels(position.side === 'long' ? 'buy' : 'sell', position.entryPrice, patch.stopLoss, undefined);
         }
         if (patch.stopLoss == null) delete next.stopLoss;
         else next.stopLoss = patch.stopLoss;
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'takeProfit')) {
         if (patch.takeProfit != null) {
-            validateBracket(position.side === 'long' ? 'buy' : 'sell', position.entryPrice, undefined, patch.takeProfit);
+            validatePaperBracketLevels(position.side === 'long' ? 'buy' : 'sell', position.entryPrice, undefined, patch.takeProfit);
             next.takeProfit = patch.takeProfit;
         } else {
             delete next.takeProfit;

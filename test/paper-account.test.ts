@@ -7,6 +7,7 @@ import {
     loadPaperAccount,
     paperBuyingPower,
     paperEquity,
+    paperQuantityForNotional,
     placePaperOrder,
     setPaperBrackets,
     savePaperAccount,
@@ -51,6 +52,30 @@ describe('local paper account', () => {
         expect(closed.realizedPnl).toBe(100);
         expect(closed.history[0]?.realizedPnl).toBe(100);
         expect(closed.position).toBeNull();
+    });
+
+    it('accepts a $100 quote-value buy or sell at a $50,000 market price', () => {
+        const quantity = paperQuantityForNotional(100, 50_000);
+        expect(quantity).toBe(0.002);
+        for (const side of ['buy', 'sell'] as const) {
+            const opened = placePaperOrder(createPaperAccount(), {
+                symbol: 'BTCUSDT',
+                side,
+                type: 'market',
+                quantity,
+                stopLoss: side === 'buy' ? 49_500 : 50_500,
+                takeProfit: side === 'buy' ? 50_500 : 49_500,
+                bar: bar(1, 50_000, 50_100, 49_900, 50_000),
+            });
+            expect(opened.position).toMatchObject({
+                side: side === 'buy' ? 'long' : 'short',
+                quantity: 0.002,
+                stopLoss: side === 'buy' ? 49_500 : 50_500,
+                takeProfit: side === 'buy' ? 50_500 : 49_500,
+            });
+            expect(paperBuyingPower(opened, 50_000)).toBe(400);
+        }
+        expect(() => paperQuantityForNotional(0, 50_000)).toThrow(/trade value must be greater than zero/i);
     });
 
     it('reserves buying power for a limit order and does not fill from the placement candle', () => {

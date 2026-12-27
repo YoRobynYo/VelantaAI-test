@@ -4,7 +4,7 @@ import { createProjector } from '../src/renderers/native/drawings/Projector';
 import { deletableSelection, deleteTargets } from '../src/renderers/native/drawings/DrawingHitTester';
 import { effectiveSnapMode } from '../src/renderers/native/core/InputController';
 import { CoordinateSystem } from '../src/renderers/native/core/CoordinateSystem';
-import { createDrawing, DEFAULT_DRAWING_COLOR, MAX_PATH_POINTS, type Drawing, type DrawingIntent, type DrawingStyle, type DrawingToolDefaults, type DrawingTypeKey, type Projector } from '../src/core/drawings';
+import { createDrawing, DEFAULT_DRAWING_COLOR, MAX_PATH_POINTS, PositionTool, type Drawing, type DrawingIntent, type DrawingStyle, type DrawingToolDefaults, type DrawingTypeKey, type Projector } from '../src/core/drawings';
 
 /** Linear projector: x = time, y = 100 − price, single pane 'price'. */
 function fakeProjector(): Projector {
@@ -460,6 +460,26 @@ describe('DrawingInteraction: click-move-click placement (measurement / position
             const [entry, stop, target] = create.doc.anchors;
             expect(target!.price).toBeLessThan(entry!.price); // reward below → short
             expect(stop!.price).toBeGreaterThan(entry!.price); // stop opposite, above
+        }
+    });
+
+    it('drags the visible SL pill through the fixed Market level for either trade direction', () => {
+        const cases = [
+            { id: 'long-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 40 }, { time: 10, price: 70 }], market: 55, fromY: 60, toY: 30, expectedStop: 70 },
+            { id: 'short-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 60 }, { time: 10, price: 30 }], market: 45, fromY: 40, toY: 70, expectedStop: 30 },
+        ];
+        for (const testCase of cases) {
+            const drawing = createDrawing('position', { id: testCase.id, paneId: 'price', anchors: testCase.anchors })! as PositionTool;
+            drawing.dragHandlesOnly = true;
+            drawing.priceLinePrice = testCase.market;
+            const h = harness(null, [drawing]);
+
+            h.it.down(50, testCase.fromY); // press the visible SL pill (left of its dot)
+            h.it.move(50, testCase.toY); // continue past Market
+            h.it.up(50, testCase.toY);
+
+            expect(drawing.anchors[1]!.price, testCase.id).toBe(testCase.expectedStop);
+            expect(drawing.priceLinePrice, testCase.id).toBe(testCase.market); // Market remains fixed
         }
     });
 

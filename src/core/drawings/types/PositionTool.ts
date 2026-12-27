@@ -102,6 +102,36 @@ export const DIRECTION_OPTIONS: ReadonlyArray<{ value: string; label: MessageLik
  * stop and the position size. Zone colors, the label text (visibility, size, color, level
  * prices), and the three price levels are all editable through settings.
  */
+export const TICKET_PLAN_PRICE_STUB_PX = Math.round((2 * 96) / 2.54);
+export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 74;
+export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
+export const TICKET_PLAN_CONTROL_SIZE = 12;
+export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 36;
+export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = 18;
+
+/** Shared rectangle for painting and hit-testing a ticket's compact TP/SL pill. */
+export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHeight: number): { x: number; top: number; width: number; height: number } {
+    return {
+        x: buttonLeft,
+        top: Math.max(2, Math.min(y - TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, plotHeight - TICKET_PLAN_LEVEL_BUTTON_HEIGHT - 2)),
+        width: TICKET_PLAN_LEVEL_BUTTON_WIDTH,
+        height: TICKET_PLAN_LEVEL_BUTTON_HEIGHT,
+    };
+}
+
+/** Shared chart coordinates for the fixed Market marker and the vertical TP/SL control spine. */
+export function ticketPlanMarkerLayout(plotWidth: number): { stubStart: number; buyX: number; stopX: number; targetX: number } {
+    const stubStart = Math.max(0, plotWidth - TICKET_PLAN_PRICE_STUB_PX);
+    const buyX = Math.max(2, Math.min(stubStart - TICKET_PLAN_ENTRY_BADGE_WIDTH - 6, plotWidth - TICKET_PLAN_ENTRY_BADGE_WIDTH - 2));
+    const controlX = Math.max(TICKET_PLAN_CONTROL_SIZE / 2, Math.min(plotWidth - TICKET_PLAN_CONTROL_SIZE / 2, stubStart));
+    return {
+        stubStart,
+        buyX,
+        stopX: controlX,
+        targetX: controlX,
+    };
+}
+
 export class PositionTool extends Drawing {
     readonly type = 'position' as const;
 
@@ -143,6 +173,12 @@ export class PositionTool extends Drawing {
      *  entry fills, draw a dashed line from the fill to the current (or exit) price, and
      *  add the trade's state to the header. */
     showProgress!: boolean;
+    /** Ticket plans show only draggable stop/target handles; the entry reference stays fixed. */
+    dragHandlesOnly!: boolean;
+    /** Latest market price for the ticket's fixed, short right-edge price line. */
+    priceLinePrice!: number | undefined;
+    /** Fixed base-unit quantity used for the ticket plan's live quote-currency P/L preview. */
+    plannedQuantity!: number | undefined;
 
     /** Last replay, keyed by the bars fingerprint + the levels + the time span. */
     private tradeCache: { key: string; trade: PositionTrade } | null = null;
@@ -160,6 +196,7 @@ export class PositionTool extends Drawing {
         if (this.profitColor === undefined) this.profitColor = PositionTool.DEFAULT_PROFIT_COLOR;
         if (this.lossColor === undefined) this.lossColor = PositionTool.DEFAULT_LOSS_COLOR;
         if (this.showProgress === undefined) this.showProgress = true;
+        if (this.dragHandlesOnly === undefined) this.dragHandlesOnly = false;
     }
 
     /**
@@ -474,6 +511,10 @@ export class PositionTool extends Drawing {
     }
 
     hitTest(px: number, py: number, proj: Projector, tol: number): boolean {
+        if (this.dragHandlesOnly) {
+            const handle = this.hitHandle(px, py, proj, tol);
+            return handle === 1 || handle === 2;
+        }
         const b = this.box(proj);
         if (!b) return false;
         const top = Math.min(b.ey, b.sy, b.ty);
@@ -485,15 +526,32 @@ export class PositionTool extends Drawing {
         const r = this.resolved();
         if (!r) return [];
         const pts: Array<[number, number]> = [];
-        for (const a of r) {
+        for (let i = 0; i < r.length; i += 1) {
+            const a = r[i]!;
             const y = proj.yOf(a.price, this.paneId);
             if (y == null) return [];
-            pts.push([proj.xOf(a.time), y]);
+            // The ticket's Market marker is fixed; TP and SL dots share an inset vertical stem.
+            // Keep the dots independent of zoom/pan and map their indices to SL then TP.
+            const markers = this.dragHandlesOnly ? ticketPlanMarkerLayout(proj.width) : null;
+            const x = markers
+                ? (i === 0 ? proj.width * 0.18 : i === 1 ? markers.stopX : markers.targetX)
+                : proj.xOf(a.time);
+            pts.push([x, y]);
         }
         return pts;
     }
 
     hitHandle(px: number, py: number, proj: Projector, tol: number): number {
+        if (this.dragHandlesOnly) {
+            const buttonLeft = ticketPlanMarkerLayout(proj.width).buyX;
+            for (const index of [1, 2]) {
+                const anchor = this.anchors[index];
+                const y = anchor ? proj.yOf(anchor.price, this.paneId) : null;
+                if (y == null) continue;
+                const rect = ticketPlanLevelButtonRect(buttonLeft, y, proj.height);
+                if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return index;
+            }
+        }
         return handleAt(px, py, this.handlePoints(proj), tol + 3);
     }
 
@@ -550,6 +608,9 @@ export class PositionTool extends Drawing {
             profitColor: this.profitColor,
             lossColor: this.lossColor,
             showProgress: this.showProgress,
+            ...(this.dragHandlesOnly ? { dragHandlesOnly: true } : {}),
+            ...(this.priceLinePrice !== undefined ? { priceLinePrice: this.priceLinePrice } : {}),
+            ...(this.plannedQuantity !== undefined ? { plannedQuantity: this.plannedQuantity } : {}),
         };
     }
 
@@ -569,6 +630,9 @@ export class PositionTool extends Drawing {
         if (typeof props.profitColor === 'string') this.profitColor = props.profitColor;
         if (typeof props.lossColor === 'string') this.lossColor = props.lossColor;
         if (typeof props.showProgress === 'boolean') this.showProgress = props.showProgress;
+        if (typeof props.dragHandlesOnly === 'boolean') this.dragHandlesOnly = props.dragHandlesOnly;
+        if (typeof props.priceLinePrice === 'number' && Number.isFinite(props.priceLinePrice)) this.priceLinePrice = props.priceLinePrice;
+        if (typeof props.plannedQuantity === 'number' && Number.isFinite(props.plannedQuantity) && props.plannedQuantity > 0) this.plannedQuantity = props.plannedQuantity;
     }
 }
 

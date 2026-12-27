@@ -72,6 +72,21 @@ describe('drawings/position tools', () => {
         expect(d.hitTest(5, 45, proj, 4)).toBe(true); // inside the position box
     });
 
+    it('ticket plan keeps Market fixed while two dots on the inset spine move SL and TP independently', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+
+        expect(d.handlePoints(proj)).toEqual([[36, 50], [124, 60], [124, 30]]);
+        expect(d.hitHandle(124, 60, proj, 4)).toBe(1);
+        expect(d.hitTest(124, 60, proj, 4)).toBe(true); // stop dot adjusts SL
+        expect(d.hitHandle(124, 30, proj, 4)).toBe(2);
+        expect(d.hitTest(124, 30, proj, 4)).toBe(true); // target dot adjusts TP
+        expect(d.hitTest(36, 50, proj, 4)).toBe(false); // fixed entry is not a handle
+        expect(d.hitTest(160, 45, proj, 4)).toBe(false); // fixed Market line is not a handle
+        expect(d.hitTest(80, 50, proj, 4)).toBe(false); // fixed Market marker is not a handle
+        expect(d.hitTest(110, 45, proj, 4)).toBe(false); // plan body is not draggable
+    });
+
     it('short scenario labels SHORT and computes R:R', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 60 }, { time: 10 * HR, price: 30 }] })!;
         expect((d as PositionTool).directionLabel()).toBe('SHORT');
@@ -213,6 +228,9 @@ describe('drawings/position tools', () => {
 
     it('round-trips risk settings, display toggles, zone colors + text styling through serialize', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
         expect(d.profitColor).toBe('#0ecb81');
         expect(d.lossColor).toBe('#f6465d');
         d.applySettings({
@@ -236,6 +254,9 @@ describe('drawings/position tools', () => {
         expect(round.showLossSize).toBe(false);
         expect(round.profitColor).toBe('#00ff00');
         expect(round.lossColor).toBe('#ff0000');
+        expect(round.dragHandlesOnly).toBe(true);
+        expect(round.priceLinePrice).toBe(55);
+        expect(round.plannedQuantity).toBe(2);
         expect(round.text?.color).toBe('#ffcc00');
         expect(round.text?.size).toBe('large');
         expect(a.type).toBe('position');

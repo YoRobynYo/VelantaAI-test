@@ -2,6 +2,13 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **The playground paper ticket plans trades on the chart.** A side-colored `BUY · MARKET` or `SELL · MARKET` marker stays fixed at the current price. Draggable TP and SL dots sit on a connected spine inset from the price scale, with colored dotted level guides and matching axis labels. Subtle risk/reward shading stays near the controls and follows level changes. Chart levels stay in sync with the ticket and paper brackets; quote-currency trade values convert to base units at entry.
+- **Read the latest raw candle with `getLatestBar()`.** It returns a detached OHLCV snapshot (or `null` before data is available), so a host that mounts after the initial load can initialize without waiting for another tick.
+
 ## [0.11.2]
 
 ### Added
