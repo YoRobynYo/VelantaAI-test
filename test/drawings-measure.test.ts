@@ -90,9 +90,9 @@ describe('drawings/position tools', () => {
 
     it('uses the Market-height shared TP/SL tag rectangle for painting and dragging', () => {
         const rect = ticketPlanLevelButtonRect(40, 50, 100);
-        expect(TICKET_PLAN_LEVEL_BUTTON_WIDTH).toBe(36);
+        expect(TICKET_PLAN_LEVEL_BUTTON_WIDTH).toBe(44);
         expect(TICKET_PLAN_LEVEL_BUTTON_HEIGHT).toBe(18); // exactly the Market badge height
-        expect(rect).toEqual({ x: 40, top: 41, width: 36, height: 18 });
+        expect(rect).toEqual({ x: 40, top: 41, width: 44, height: 18 });
     });
 
     it('keeps untouched long-plan buttons a fixed screen distance from Market until that handle is dragged', () => {
@@ -101,23 +101,23 @@ describe('drawings/position tools', () => {
         d.priceLinePrice = 55;
         const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
 
-        expect(TICKET_PLAN_IDLE_BUTTON_OFFSET).toBe(20);
-        expect(d.ticketPlanButtonY(1, proj)).toBe(65); // SL below Market
-        expect(d.ticketPlanButtonY(2, proj)).toBe(25); // TP above Market
-        expect(d.ticketPlanButtonY(1, zoomed)).toBe(245);
-        expect(d.ticketPlanButtonY(2, zoomed)).toBe(205);
-        expect(d.hitHandle(50, 245, zoomed, 0)).toBe(1); // the idle visual and hitbox share a y
+        expect(TICKET_PLAN_IDLE_BUTTON_OFFSET).toBe(24);
+        expect(d.ticketPlanButtonY(1, proj)).toBe(69); // SL below Market
+        expect(d.ticketPlanButtonY(2, proj)).toBe(21); // TP above Market
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(249);
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(201);
+        expect(d.hitHandle(50, 249, zoomed, 0)).toBe(1); // the idle visual and hitbox share a y
 
         d.dragHandle(1, { time: 5 * HR, price: 49 });
         d.constrainHandleDrag(1);
         expect(d.ticketPlanButtonY(1, zoomed)).toBe(255); // moved SL follows its actual price
-        expect(d.ticketPlanButtonY(2, zoomed)).toBe(205); // untouched TP stays near Market
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(201); // untouched TP stays near Market
 
         const restored = deserializeDrawing(d.serialize()) as PositionTool;
         expect(restored.ticketPlanStopMoved).toBe(true);
         expect(restored.ticketPlanTargetMoved).toBe(false);
         expect(restored.ticketPlanButtonY(1, zoomed)).toBe(255);
-        expect(restored.ticketPlanButtonY(2, zoomed)).toBe(205);
+        expect(restored.ticketPlanButtonY(2, zoomed)).toBe(201);
     });
 
     it('places untouched short-plan buttons on opposite sides of Market and moves only the dragged TP', () => {
@@ -126,12 +126,12 @@ describe('drawings/position tools', () => {
         d.priceLinePrice = 55;
         const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
 
-        expect(d.ticketPlanButtonY(1, zoomed)).toBe(205); // short SL above Market
-        expect(d.ticketPlanButtonY(2, zoomed)).toBe(245); // short TP below Market
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(201); // short SL above Market
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(249); // short TP below Market
 
         d.dragHandle(2, { time: 10 * HR, price: 31 });
         d.constrainHandleDrag(2);
-        expect(d.ticketPlanButtonY(1, zoomed)).toBe(205); // untouched SL remains pinned
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(201); // untouched SL remains pinned
         expect(d.ticketPlanButtonY(2, zoomed)).toBe(345); // dragged TP follows its actual price
         expect(d.ticketPlanTargetMoved).toBe(true);
     });

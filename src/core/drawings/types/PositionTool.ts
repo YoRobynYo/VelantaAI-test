@@ -109,7 +109,7 @@ export const TICKET_PLAN_CONTROL_SIZE = 12;
 export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
 export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
 /** Centers the idle TP/SL tags just outside the fixed Market badge. */
-export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 2;
+export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 6;
 
 /** Shared rectangle for painting and hit-testing a ticket's compact TP/SL pill. */
 export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHeight: number): { x: number; top: number; width: number; height: number } {
@@ -124,7 +124,7 @@ export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHei
 /** Shared chart coordinates for the fixed Market marker and the vertical TP/SL control spine. */
 export function ticketPlanMarkerLayout(plotWidth: number): { stubStart: number; buyX: number; stopX: number; targetX: number } {
     const stubStart = Math.max(0, plotWidth - TICKET_PLAN_PRICE_STUB_PX);
-    const buyX = Math.max(2, Math.min(stubStart - TICKET_PLAN_ENTRY_BADGE_WIDTH - 6, plotWidth - TICKET_PLAN_ENTRY_BADGE_WIDTH - 2));
+    const buyX = Math.max(2, Math.min(stubStart - TICKET_PLAN_ENTRY_BADGE_WIDTH - 14, plotWidth - TICKET_PLAN_ENTRY_BADGE_WIDTH - 2));
     const controlX = Math.max(TICKET_PLAN_CONTROL_SIZE / 2, Math.min(plotWidth - TICKET_PLAN_CONTROL_SIZE / 2, stubStart));
     return {
         stubStart,
