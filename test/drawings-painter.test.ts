@@ -179,7 +179,7 @@ describe('DrawingPainter position tool handles', () => {
             { x1: 0, y1: 60, x2: 200, y2: 60, color: '#ff0000' }, // Buy SL below Market
             { x1: 0, y1: 30, x2: 200, y2: 30, color: '#00ff00' }, // Buy TP above Market
             { x1: 0, y1: 45, x2: 200, y2: 45, color: '#2962ff' }, // fixed Market
-            { x1: 124, y1: 30, x2: 124, y2: 60, color: '#2962ff' }, // connected three-dot spine
+            { x1: 124, y1: 21, x2: 124, y2: 69, color: '#2962ff' }, // TradingView short three-dot spine around Market
         ]);
     });
 
@@ -226,7 +226,7 @@ describe('DrawingPainter position tool handles', () => {
             { x1: 0, y1: 40, x2: 200, y2: 40, color: '#f5a623' }, // Sell SL above Market
             { x1: 0, y1: 70, x2: 200, y2: 70, color: '#089981' }, // Sell TP below Market
             { x1: 0, y1: 50, x2: 200, y2: 50, color: BEARISH }, // fixed Sell Market
-            { x1: 124, y1: 40, x2: 124, y2: 70, color: BEARISH },
+            { x1: 124, y1: 26, x2: 124, y2: 74, color: BEARISH }, // TradingView short spine around Market
         ]);
 
         const tags = positionRecordingCtx();

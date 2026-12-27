@@ -1,5 +1,5 @@
 import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade } from '../../../core/drawings';
-import { TICKET_PLAN_CONTROL_SIZE, TICKET_PLAN_ENTRY_BADGE_HEIGHT, TICKET_PLAN_ENTRY_BADGE_WIDTH, ticketPlanLevelButtonRect, ticketPlanMarkerLayout } from '../../../core/drawings/types/PositionTool';
+import { TICKET_PLAN_CONTROL_SIZE, TICKET_PLAN_ENTRY_BADGE_HEIGHT, TICKET_PLAN_ENTRY_BADGE_WIDTH, TICKET_PLAN_IDLE_BUTTON_OFFSET, ticketPlanLevelButtonRect, ticketPlanMarkerLayout } from '../../../core/drawings/types/PositionTool';
 import { isTransparentStrokeColor } from '../../../core/drawings/style';
 import { paintShapes } from './ShapePainter';
 import { createDrawing, shapeContext, reportDrawingError, usableShapes, MAX_EMBED_DEPTH, Box, SegmentDrawing, TrendLine, FibRatios, RadialFib, FibSpiral, GannSquare, GANN_SQUARE_ARCS, DedekindTessellation, MachFigure, MeasureBox, PositionTool, PatternDrawing, CalloutBase, Callout, Comment, PriceNote, Signpost, Note, PriceLabel, ArrowMark, GlyphStamp, RegressionChannel, AnchoredVwap, FixedRangeVolumeProfile, Magnifier, PriceActionZone, Liquidity, magnifierTimeframeLabel, lineSegmentIntersection, effectiveFillColor, VALID_FILL, INVALID_FILL, DEFAULT_DRAWING_COLOR } from '../../../core/drawings';
@@ -1318,14 +1318,15 @@ export class DrawingPainter {
         const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
         level(marketY, marketColor);
         const x = points[1]![0];
+        const topY = marketY - TICKET_PLAN_IDLE_BUTTON_OFFSET;
+        const bottomY = marketY + TICKET_PLAN_IDLE_BUTTON_OFFSET;
         ctx.save();
         ctx.strokeStyle = marketColor;
-        ctx.globalAlpha *= 0.8;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.5;
         ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.moveTo(x, Math.min(points[1]![1], points[2]![1], marketY));
-        ctx.lineTo(x, Math.max(points[1]![1], points[2]![1], marketY));
+        ctx.moveTo(x, topY);
+        ctx.lineTo(x, bottomY);
         ctx.stroke();
         ctx.restore();
     }
@@ -1366,9 +1367,15 @@ export class DrawingPainter {
             ctx.restore();
         };
         const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
-        node(points[2]!, d.profitColor);
-        node([points[1]![0], marketY], marketColor, true);
-        node(points[1]!, d.lossColor);
+        const isLong = d.directionLabel() === 'LONG';
+        const x = points[1]![0];
+        const topY = marketY - TICKET_PLAN_IDLE_BUTTON_OFFSET;
+        const bottomY = marketY + TICKET_PLAN_IDLE_BUTTON_OFFSET;
+        // TradingView layout: dots evenly spaced around Market — profit dot on the
+        // profit side, loss dot on the loss side, hollow Market dot in the middle.
+        node([x, isLong ? topY : bottomY], d.profitColor);
+        node([x, isLong ? bottomY : topY], d.lossColor);
+        node([x, marketY], marketColor, true);
     }
 
     /** Pixel geometry of a filled position's progress: the fill bar's x (`fx`), the newest or
