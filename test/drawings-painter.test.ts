@@ -201,7 +201,7 @@ describe('DrawingPainter position tool handles', () => {
         ]);
         // Entry pill/tag and both long tags share the same right edge (plotWidth 200).
         expect(positions[0]!.x).toBeLessThan(positions[1]!.x);
-        expect(overlay.segments()).toContainEqual({ x1: 182, y1: 30, x2: 182, y2: 60 }); // true-price spine right of the tags joins TP/entry/SL rings
+        expect(overlay.segments()).toContainEqual({ x1: 114, y1: 30, x2: 114, y2: 60 }); // true-price spine right of the tags (~80px from axis) joins TP/entry/SL rings
     });
 
     it('mirrors Sell levels and uses red Market with orange SL and green TP price-axis tags', () => {
@@ -253,7 +253,7 @@ describe('DrawingPainter position tool handles', () => {
 
         new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme, { dragged: 'position' });
         // The spine is painted by paintAll; capture it before the axis-tag pass below.
-        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 182 && y1 === 45 && x2 === 182 && y2 === 55)).toBe(true);
+        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 114 && y1 === 45 && x2 === 114 && y2 === 55)).toBe(true);
         new DrawingPainter().paintAxisTags(ctx, [d], fakeProjector(), theme, () => '');
 
         expect(fills()).toHaveLength(1); // only the dragged SL zone is shaded

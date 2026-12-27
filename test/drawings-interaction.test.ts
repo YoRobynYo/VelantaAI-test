@@ -465,9 +465,9 @@ describe('DrawingInteraction: click-move-click placement (measurement / position
 
     it('drags the visible SL pill through the fixed Market level for either trade direction', () => {
         const cases = [
-            // 200px plot: the small idle SL tag sits at x 82..126, 24px below/above Market.
-            { id: 'long-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 40 }, { time: 10, price: 70 }], market: 55, fromY: 69, toY: 30, expectedStop: 70 },
-            { id: 'short-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 60 }, { time: 10, price: 30 }], market: 45, fromY: 31, toY: 70, expectedStop: 30 },
+            // 200px plot: the small idle SL tag sits at x 82..126, 1px below/above the entry tag (center offset 19).
+            { id: 'long-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 40 }, { time: 10, price: 70 }], market: 55, fromY: 64, toY: 30, expectedStop: 70 },
+            { id: 'short-plan', anchors: [{ time: 0, price: 50 }, { time: 5, price: 60 }, { time: 10, price: 30 }], market: 45, fromY: 36, toY: 70, expectedStop: 30 },
         ];
         for (const testCase of cases) {
             const drawing = createDrawing('position', { id: testCase.id, paneId: 'price', anchors: testCase.anchors })! as PositionTool;

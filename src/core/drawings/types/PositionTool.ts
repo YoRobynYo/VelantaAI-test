@@ -109,8 +109,10 @@ export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
 export const TICKET_PLAN_CONTROL_SIZE = 12;
 export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
 export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
-/** Centers the idle TP/SL tags just outside the fixed Market badge. */
-export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 6;
+/** Gap between a small idle TP/SL tag and the entry tag: exactly 1px, top and bottom. */
+export const TICKET_PLAN_IDLE_TAG_GAP = 1;
+/** Center distance from Market to a small idle tag: entry half-height + 1px gap + idle half-height. */
+export const TICKET_PLAN_IDLE_BUTTON_OFFSET = TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2 + TICKET_PLAN_IDLE_TAG_GAP + TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2;
 /** Preview entry row pieces (TradingView-style): minus circle, Buy/Sell button, units tag. */
 export const TICKET_PLAN_MINUS_RADIUS = 9;
 export const TICKET_PLAN_SIDE_BUTTON_WIDTH = 52;
@@ -120,16 +122,19 @@ export const TICKET_PLAN_ROW_GAP = 6;
 export const TICKET_PLAN_LONG_TAG_WIDTH = TICKET_PLAN_ENTRY_BADGE_WIDTH;
 /** Gap between a tag's right end and the ring column at its right. */
 export const TICKET_PLAN_RING_GAP = 12;
+/** Clear space between the ring column and the price-axis labels: the whole preview
+ *  group (minus, button, tags, ring) shifts left to leave this gap. */
+export const TICKET_PLAN_AXIS_GAP = 80;
 /** Small grey drag-grip plate shown at the left of TP/SL tags. */
 export const TICKET_PLAN_GRIP_WIDTH = 14;
 
 /** Horizontal layout of one preview row: [minus] gap [button] gap [tag] gap [ring].
- *  Anchored from the right so all three rows share one minus column, one tag left edge and
- *  one tag right edge, with the ring column clear of the tags: the rings sit between the
- *  tags and the price axis, never on top of a tag. Only on a very narrow plot do the pieces
- *  squeeze, and then they compress in place instead of running off either edge. */
+ *  Anchored so all three rows share one minus column, one tag left edge and one tag right
+ *  edge, with the ring column clear of the tags and ~80px clear of the price axis. Only on
+ *  a very narrow plot do the pieces squeeze, and then they compress in place instead of
+ *  running off either edge. */
 export function ticketPlanRowLayout(plotWidth: number): { minusX: number; buttonX: number; tagX: number; tagRight: number; spineX: number } {
-    const ringX = Math.max(0, plotWidth - TICKET_PLAN_RING_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
+    const ringX = Math.max(0, plotWidth - TICKET_PLAN_AXIS_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
     const tagRight = Math.max(0, ringX - TICKET_PLAN_RING_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
     const width = Math.min(TICKET_PLAN_ENTRY_BADGE_WIDTH, Math.max(0, tagRight - (TICKET_PLAN_MINUS_RADIUS * 2 + TICKET_PLAN_ROW_GAP * 2 + TICKET_PLAN_SIDE_BUTTON_WIDTH)));
     const tagX = Math.max(0, tagRight - width);
