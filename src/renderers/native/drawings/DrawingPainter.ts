@@ -451,14 +451,14 @@ export class DrawingPainter {
         this.targets = {};
     }
 
-    private axisChip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center'): void {
+    private axisChip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center', chipHeight: number = AXIS_CHIP_H): void {
         const w = ctx.measureText(text).width + 8;
         const rx = align === 'left' ? x : x - w / 2;
         ctx.fillStyle = bg;
-        ctx.fillRect(rx, y, w, AXIS_CHIP_H);
+        ctx.fillRect(rx, y, w, chipHeight);
         ctx.fillStyle = contrastColor(bg);
         ctx.textAlign = 'center';
-        ctx.fillText(text, rx + w / 2, y + AXIS_CHIP_H / 2 + 1);
+        ctx.fillText(text, rx + w / 2, y + chipHeight / 2 + 1);
     }
 
     private paintTicketPlanAxisTags(
@@ -471,7 +471,7 @@ export class DrawingPainter {
             const y = proj.yOf(price, d.paneId);
             if (y == null || (rect && (y < rect.top || y > rect.top + rect.height))) return;
             const text = this.t(message, { price: this.priceTag(price) });
-            this.axisChip(ctx, proj.width + 1, y - AXIS_CHIP_H / 2, text, color, 'left');
+            this.axisChip(ctx, proj.width + 1, y - TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2, text, color, 'left', TICKET_PLAN_ENTRY_BADGE_HEIGHT);
         };
         const marketPrice = d.priceLinePrice ?? d.entryPrice;
         const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
@@ -1285,7 +1285,7 @@ export class DrawingPainter {
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = contrastColor(color);
-        ctx.font = 'bold 9px sans-serif';
+        ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(this.t(long ? TEXT.ticketPlanBuyMarket : TEXT.ticketPlanSellMarket), x + width / 2, y + height / 2);

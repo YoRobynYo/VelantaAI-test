@@ -103,10 +103,10 @@ export const DIRECTION_OPTIONS: ReadonlyArray<{ value: string; label: MessageLik
  * prices), and the three price levels are all editable through settings.
  */
 export const TICKET_PLAN_PRICE_STUB_PX = Math.round((2 * 96) / 2.54);
-export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 74;
+export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 96;
 export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
 export const TICKET_PLAN_CONTROL_SIZE = 12;
-export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 36;
+export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
 export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
 /** Centers the idle TP/SL tags just outside the fixed Market badge. */
 export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 2;
