@@ -442,8 +442,10 @@ export interface VelaCoreMessageCatalog {
     'drawing.position.targetPrice': string;
     'drawing.position.textColor': string;
     'drawing.position.textSize': string;
+    'drawing.position.ticketPlanBuy': string;
     'drawing.position.ticketPlanBuyMarket': string;
     'drawing.position.ticketPlanMarketPrice': string;
+    'drawing.position.ticketPlanSell': string;
     'drawing.position.ticketPlanSellMarket': string;
     'drawing.position.ticketPlanStopPrice': string;
     'drawing.position.ticketPlanTargetPrice': string;

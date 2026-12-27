@@ -298,6 +298,9 @@ export class UserDrawingController implements IDrawingsRendererPort {
             this.emit({ kind: 'edit', doc: d.serialize() });
             return;
         }
+        // Preview-ticket buttons (entry cancel/submit and TP/SL minus) are host actions
+        // delivered through drawing:click above; opening settings would cover the chart action.
+        if (part?.startsWith('ticket-')) return;
         this.openSettingsById(id, x, y);
     }
 

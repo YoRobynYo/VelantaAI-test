@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createDrawing, deserializeDrawing, MeasureBox, PositionTool, formatDuration, type Projector } from '../src/core/drawings';
-import { TICKET_PLAN_IDLE_BUTTON_OFFSET, TICKET_PLAN_LEVEL_BUTTON_HEIGHT, TICKET_PLAN_LEVEL_BUTTON_WIDTH, ticketPlanLevelButtonRect } from '../src/core/drawings/types/PositionTool';
+import { TICKET_PLAN_IDLE_BUTTON_OFFSET, TICKET_PLAN_LEVEL_BUTTON_HEIGHT, TICKET_PLAN_LEVEL_BUTTON_WIDTH, ticketPlanEntryTagWidth, ticketPlanLevelButtonRect, ticketPlanRowLayout, ticketPlanTagRect } from '../src/core/drawings/types/PositionTool';
 
 const HR = 3600000;
 
@@ -82,9 +82,10 @@ describe('drawings/position tools', () => {
         expect(d.hitTest(124, 60, proj, 4)).toBe(true); // stop dot adjusts SL
         expect(d.hitHandle(124, 30, proj, 4)).toBe(2);
         expect(d.hitTest(124, 30, proj, 4)).toBe(true); // target dot adjusts TP
-        expect(d.hitTest(36, 50, proj, 4)).toBe(false); // fixed entry is not a handle
+        expect(d.hitHandle(36, 50, proj, 4)).toBe(4); // chart Buy pill is a click button, not a drag handle
+        expect(d.hitTest(36, 50, proj, 4)).toBe(true); // …so it is clickable (the ring itself still does not drag)
         expect(d.hitTest(160, 45, proj, 4)).toBe(false); // fixed Market line is not a handle
-        expect(d.hitTest(80, 50, proj, 4)).toBe(false); // fixed Market marker is not a handle
+        expect(d.hitTest(80, 50, proj, 4)).toBe(true); // inside the units|Market tag (clickable row, not a drag handle)
         expect(d.hitTest(110, 45, proj, 4)).toBe(false); // plan body is not draggable
     });
 
@@ -93,6 +94,38 @@ describe('drawings/position tools', () => {
         expect(TICKET_PLAN_LEVEL_BUTTON_WIDTH).toBe(44);
         expect(TICKET_PLAN_LEVEL_BUTTON_HEIGHT).toBe(18); // exactly the Market badge height
         expect(rect).toEqual({ x: 40, top: 41, width: 44, height: 18 });
+    });
+
+    it('exposes entry minus, side button, and long-tag minus buttons as chart click parts', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 50;
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const wide: Projector = { ...proj, width: 1200, height: 400 };
+        const layout = ticketPlanRowLayout(wide.width);
+        const marketY = 50;
+
+        expect(d.hitHandle(layout.minusX, marketY, wide, 0)).toBe(3);
+        expect(d.hitInfo(layout.minusX, marketY, wide, 0)?.part).toBe('ticket-cancel');
+        expect(d.hitHandle(layout.buttonX + 26, marketY, wide, 0)).toBe(4);
+        expect(d.hitInfo(layout.buttonX + 26, marketY, wide, 0)?.part).toBe('ticket-submit');
+
+        // Active tags use ticketPlanButtonY (idle offset until moved, then true price);
+        // minus circles sit left of each tag at that same center.
+        const stopRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(1, wide)!, wide.height, true);
+        const targetRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(2, wide)!, wide.height, true);
+        const stopMinusX = stopRect.x - 6 - 9;
+        const targetMinusX = targetRect.x - 6 - 9;
+        const stopCy = stopRect.top + stopRect.height / 2;
+        const targetCy = targetRect.top + targetRect.height / 2;
+        expect(d.hitHandle(stopMinusX, stopCy, wide, 0)).toBe(5);
+        expect(d.hitInfo(stopMinusX, stopCy, wide, 0)?.part).toBe('ticket-stop-remove');
+        expect(d.hitHandle(targetMinusX, targetCy, wide, 0)).toBe(6);
+        expect(d.hitInfo(targetMinusX, targetCy, wide, 0)?.part).toBe('ticket-target-remove');
+        expect(d.onClick('ticket-submit')).toBe(false); // host action via drawing:click, not a drawing edit
+        expect(ticketPlanEntryTagWidth(200)).toBe(96);
+        expect(ticketPlanEntryTagWidth(1200)).toBeGreaterThan(96);
     });
 
     it('keeps untouched long-plan buttons a fixed screen distance from Market until that handle is dragged', () => {

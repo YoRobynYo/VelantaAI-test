@@ -85,6 +85,11 @@ const CSS = `
 .vela-trade-ticket .trade-estimate-row span:last-child, .vela-paper-trading-strip .trade-estimate-row span:last-child { text-align: right; color: var(--trade-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .vela-trade-ticket .trade-order-summary { display: grid; gap: 7px; padding: 9px; border-radius: 7px; background: var(--trade-surface); }
 .vela-trade-ticket .trade-feedback { min-height: 14px; color: var(--trade-danger); font-size: 11px; }
+.vela-trade-ticket .trade-exit-row { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; align-items: center; }
+.vela-trade-ticket .trade-exit-check { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; }
+.vela-trade-ticket .trade-exit-row .trade-input { height: 30px; }
+.vela-trade-ticket .trade-input.bad { outline: 2px solid var(--trade-danger); outline-offset: 0; }
+.vela-trade-ticket .trade-rr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .vela-paper-trading-strip .trade-position-pnl[data-negative="true"] { color: var(--trade-danger); }
 .vela-paper-trading-strip .trade-position-pnl[data-negative="false"] { color: #20b99a; }
 .vela-paper-trading-strip .trade-level-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--trade-line); }
@@ -231,6 +236,17 @@ export function registerTradeTicket(): () => void {
                         <div class="trade-estimate-row"><span data-role="plan-entry-label"></span><span data-role="plan-entry">—</span></div>
                         <div class="trade-estimate-row"><span data-role="plan-stop-label"></span><span data-role="plan-stop">—</span></div>
                         <div class="trade-estimate-row"><span data-role="plan-target-label"></span><span data-role="plan-target">—</span></div>
+                        <div class="trade-exit-row">
+                            <label class="trade-exit-check"><input type="checkbox" data-field="tp-on"> TP</label>
+                            <input class="trade-input" data-field="tp-pct" type="number" min="0" step="any" inputmode="decimal" placeholder="TP %" aria-label="Take profit percent">
+                            <input class="trade-input" data-field="tp-price" type="number" min="0" step="any" inputmode="decimal" placeholder="TP price" aria-label="Take profit price">
+                        </div>
+                        <div class="trade-exit-row">
+                            <label class="trade-exit-check"><input type="checkbox" data-field="sl-on"> SL</label>
+                            <input class="trade-input" data-field="sl-pct" type="number" min="0" step="any" inputmode="decimal" placeholder="SL %" aria-label="Stop loss percent">
+                            <input class="trade-input" data-field="sl-price" type="number" min="0" step="any" inputmode="decimal" placeholder="SL price" aria-label="Stop loss price">
+                        </div>
+                        <div class="trade-estimate-row"><span>Risk / reward</span><span class="trade-rr" data-role="plan-rr">—</span></div>
                     </div>
                     <p class="trade-caption" data-role="plan-caption"></p>
                     <div class="trade-feedback" data-role="feedback" role="alert"></div>
@@ -350,6 +366,13 @@ export function registerTradeTicket(): () => void {
             const planEntryEl = query<HTMLElement>('[data-role="plan-entry"]');
             const planStopEl = query<HTMLElement>('[data-role="plan-stop"]');
             const planTargetEl = query<HTMLElement>('[data-role="plan-target"]');
+            const planRrEl = query<HTMLElement>('[data-role="plan-rr"]');
+            const tpOnInput = query<HTMLInputElement>('[data-field="tp-on"]');
+            const tpPctInput = query<HTMLInputElement>('[data-field="tp-pct"]');
+            const tpPriceInput = query<HTMLInputElement>('[data-field="tp-price"]');
+            const slOnInput = query<HTMLInputElement>('[data-field="sl-on"]');
+            const slPctInput = query<HTMLInputElement>('[data-field="sl-pct"]');
+            const slPriceInput = query<HTMLInputElement>('[data-field="sl-price"]');
             const planCaption = query<HTMLElement>('[data-role="plan-caption"]');
             const feedbackEl = query<HTMLElement>('[data-role="feedback"]');
             const placeButton = query<HTMLButtonElement>('[data-role="place-order"]');
@@ -369,6 +392,7 @@ export function registerTradeTicket(): () => void {
             let offBar: (() => void) | undefined;
             let offMarket: (() => void) | undefined;
             let offDrawingEdit: (() => void) | undefined;
+            let offDrawingClick: (() => void) | undefined;
             let offDrawingRemoved: (() => void) | undefined;
             let offDrawingHistory: (() => void) | undefined;
             let planDrawingId: string | null = null;
@@ -376,11 +400,30 @@ export function registerTradeTicket(): () => void {
             let knownPlanTimes: [number, number, number] | null = null;
             let syncingDrawing = false;
             let resetArmed = false;
+            // Preview-only TP/SL toggles. They follow the panel checkboxes and chart minus
+            // buttons; an open paper position always shows its real brackets as active.
+            let previewStopActive = false;
+            let previewTargetActive = false;
 
             const entryPrice = (): number | undefined => typeInput.value === 'market' ? lastBar?.close : readNumber(entryInput);
             const accountMark = (): number | undefined => account.position?.symbol === ctx.symbol ? lastBar?.close : undefined;
             const drawings = (): SerializedDrawing[] => activeChart?.drawings.all() ?? [];
             const findPlan = (symbol = ctx.symbol): SerializedDrawing | undefined => findPositionPlan(drawings(), symbol);
+            const planProps = (drawing: SerializedDrawing | undefined): Record<string, unknown> => drawing?.props ?? {};
+            const levelInvalid = (sideValue: 'buy' | 'sell', entry: number, level: 'stopLoss' | 'takeProfit', price: number): boolean => {
+                try {
+                    validatePaperBracketLevels(sideValue, entry, level === 'stopLoss' ? price : undefined, level === 'takeProfit' ? price : undefined);
+                    return false;
+                } catch {
+                    return true;
+                }
+            };
+            const hasInvalidPreview = (levels: PositionPlanLevels | null): boolean => {
+                if (!levels || account.position) return false;
+                const buySell = side === 'buy' ? 'buy' : 'sell';
+                return (previewStopActive && levelInvalid(buySell, levels.entry, 'stopLoss', levels.stopLoss))
+                    || (previewTargetActive && levelInvalid(buySell, levels.entry, 'takeProfit', levels.takeProfit));
+            };
             const selectSide = (value: 'buy' | 'sell'): void => {
                 side = value;
                 for (const choice of panel.querySelectorAll<HTMLButtonElement>('.trade-side [data-side]')) {
@@ -432,6 +475,43 @@ export function registerTradeTicket(): () => void {
                 planEntryEl.textContent = positionPlan ? formatNumber(positionPlan.entry) : '—';
                 planStopEl.textContent = positionPlan ? formatNumber(positionPlan.stopLoss) : '—';
                 planTargetEl.textContent = positionPlan ? formatNumber(positionPlan.takeProfit) : '—';
+                const hasPosition = Boolean(account.position?.symbol === symbol);
+                const stopActive = hasPosition || previewStopActive;
+                const targetActive = hasPosition || previewTargetActive;
+                const invalidStop = Boolean(positionPlan && stopActive && levelInvalid(side, positionPlan.entry, 'stopLoss', positionPlan.stopLoss));
+                const invalidTarget = Boolean(positionPlan && targetActive && levelInvalid(side, positionPlan.entry, 'takeProfit', positionPlan.takeProfit));
+                const syncExitInputs = (
+                    checkbox: HTMLInputElement,
+                    pctInput: HTMLInputElement,
+                    priceInput: HTMLInputElement,
+                    active: boolean,
+                    levelPrice: number | undefined,
+                    invalid: boolean,
+                ): void => {
+                    checkbox.checked = active;
+                    checkbox.disabled = hasPosition;
+                    pctInput.disabled = hasPosition;
+                    priceInput.disabled = hasPosition;
+                    pctInput.classList.toggle('bad', invalid);
+                    priceInput.classList.toggle('bad', invalid);
+                    if (positionPlan && active && levelPrice !== undefined) {
+                        const pct = Math.abs(levelPrice - positionPlan.entry) / positionPlan.entry * 100;
+                        if (document.activeElement !== pctInput) pctInput.value = pct.toFixed(2);
+                        if (document.activeElement !== priceInput) priceInput.value = String(levelPrice);
+                    } else if (!active) {
+                        if (document.activeElement !== pctInput) pctInput.value = '';
+                        if (document.activeElement !== priceInput) priceInput.value = '';
+                    }
+                };
+                syncExitInputs(tpOnInput, tpPctInput, tpPriceInput, targetActive, positionPlan?.takeProfit, invalidTarget);
+                syncExitInputs(slOnInput, slPctInput, slPriceInput, stopActive, positionPlan?.stopLoss, invalidStop);
+                if (positionPlan && stopActive && targetActive) {
+                    const riskPct = Math.abs(positionPlan.entry - positionPlan.stopLoss) / positionPlan.entry * 100;
+                    const rewardPct = Math.abs(positionPlan.takeProfit - positionPlan.entry) / positionPlan.entry * 100;
+                    planRrEl.textContent = riskPct > 0 ? (rewardPct / riskPct).toFixed(2) : '—';
+                } else {
+                    planRrEl.textContent = '—';
+                }
 
                 const position = account.position;
                 positionCard.hidden = !position;
@@ -469,7 +549,7 @@ export function registerTradeTicket(): () => void {
                 orderStatusEl.textContent = position
                     ? `Open ${position.side} position in ${position.symbol}. Manage or close it in Positions below.`
                     : pending ? `Limit order pending for ${pending.symbol}. Manage it in Orders below.` : '';
-                placeButton.disabled = blocked || currentPrice === undefined && typeInput.value === 'market';
+                placeButton.disabled = blocked || hasInvalidPreview(positionPlan) || currentPrice === undefined && typeInput.value === 'market';
                 placeButton.dataset.side = side;
                 placeButton.textContent = `${side === 'buy' ? 'Buy / long' : 'Sell / short'} ${symbol}`;
                 const orderValue = readNumber(tradeValueInput);
@@ -493,6 +573,7 @@ export function registerTradeTicket(): () => void {
                 levels: PositionPlanLevels,
                 times?: [number, number, number],
                 movedState?: { stop: boolean; target: boolean },
+                activeState?: { stop: boolean; target: boolean },
             ): void => {
                 if (!activeChart) return;
                 const symbol = ctx.symbol;
@@ -500,6 +581,15 @@ export function registerTradeTicket(): () => void {
                 const stopMoved = movedState?.stop ?? (existing?.props?.ticketPlanStopMoved === true);
                 const targetMoved = movedState?.target ?? (existing?.props?.ticketPlanTargetMoved === true);
                 const planPosition = account.position?.symbol === symbol ? account.position : null;
+                const stopActive = planPosition ? true : activeState?.stop ?? previewStopActive ?? (existing?.props?.ticketPlanStopActive === true || stopMoved);
+                const targetActive = planPosition ? true : activeState?.target ?? previewTargetActive ?? (existing?.props?.ticketPlanTargetActive === true || targetMoved);
+                if (!planPosition) {
+                    previewStopActive = stopActive;
+                    previewTargetActive = targetActive;
+                }
+                const planSide = planPosition?.side === 'short' || (!planPosition && (levels.takeProfit > levels.entry || (levels.takeProfit === levels.entry && side === 'sell'))) ? 'sell' : 'buy';
+                const stopInvalid = !planPosition && stopActive && levelInvalid(planSide, levels.entry, 'stopLoss', levels.stopLoss);
+                const targetInvalid = !planPosition && targetActive && levelInvalid(planSide, levels.entry, 'takeProfit', levels.takeProfit);
                 const notional = planPosition
                     ? planPosition.quantity * levels.entry
                     : readNumber(tradeValueInput) ?? Math.min(account.startingBalance, 100);
@@ -526,6 +616,11 @@ export function registerTradeTicket(): () => void {
                     dragHandlesOnly: true,
                     ticketPlanStopMoved: stopMoved,
                     ticketPlanTargetMoved: targetMoved,
+                    ticketPlanStopActive: stopActive,
+                    ticketPlanTargetActive: targetActive,
+                    ticketPlanStopInvalid: stopInvalid,
+                    ticketPlanTargetInvalid: targetInvalid,
+                    ticketPlanOrderTypeLabel: typeInput.value === 'limit' ? 'Limit' : 'Market',
                     priceLinePrice: lastBar?.close ?? levels.entry,
                     plannedQuantity: quantity,
                     profitColor: TARGET_COLOR,
@@ -605,17 +700,22 @@ export function registerTradeTicket(): () => void {
                     try {
                         validatePaperBracketLevels(side, levels.entry, levels.stopLoss, levels.takeProfit);
                     } catch {
-                        levels = {
-                            entry: reference,
-                            stopLoss: defaultLevelAt(planSide, reference, 'stopLoss'),
-                            takeProfit: defaultLevelAt(planSide, reference, 'takeProfit'),
+                        // A wrong-side preview level is displayable (red "!") and blocks ordering;
+                        // only reset levels that are no longer positive/finite after following price.
+                        if ([levels.entry, levels.stopLoss, levels.takeProfit].some((price) => !Number.isFinite(price) || price <= 0)) {
+                            levels = {
+                                entry: reference,
+                                stopLoss: defaultLevelAt(planSide, reference, 'stopLoss'),
+                                takeProfit: defaultLevelAt(planSide, reference, 'takeProfit'),
+                            };
                         };
                     }
                 }
                 const times = drawing?.anchors.length === 3
                     ? [drawing.anchors[0]!.time, drawing.anchors[1]!.time, drawing.anchors[2]!.time] as [number, number, number]
                     : knownPlanTimes ?? planTimes();
-                writePositionPlan(levels, times, resetLevels ? { stop: false, target: false } : undefined);
+                // Side/type resets re-derive default distances, but keep ticked TP/SL ticked.
+                writePositionPlan(levels, times, resetLevels ? { stop: false, target: false } : undefined, resetLevels ? { stop: previewStopActive, target: previewTargetActive } : undefined);
             };
 
             const resetPlanLevel = (level: 'stopLoss' | 'takeProfit'): void => {
@@ -641,7 +741,12 @@ export function registerTradeTicket(): () => void {
                 };
                 if (level === 'stopLoss') movedState.stop = false;
                 else movedState.target = false;
-                writePositionPlan(levels, undefined, movedState);
+                // Resetting an open-position bracket keeps it active; in preview it returns
+                // that level to its small grey idle tag.
+                const activeState = position
+                    ? { stop: true, target: true }
+                    : { stop: level === 'stopLoss' ? false : previewStopActive, target: level === 'takeProfit' ? false : previewTargetActive };
+                writePositionPlan(levels, undefined, movedState, activeState);
                 render();
             };
 
@@ -655,6 +760,8 @@ export function registerTradeTicket(): () => void {
                 if (!edited || reference === undefined) return;
                 const levels = { ...edited, entry: position?.entryPrice ?? reference };
                 const sideForPlan = levels.takeProfit > levels.entry ? 'buy' : 'sell';
+                const draggedStopActive = planProps(drawing).ticketPlanStopActive === true || planProps(drawing).ticketPlanStopMoved === true;
+                const draggedTargetActive = planProps(drawing).ticketPlanTargetActive === true || planProps(drawing).ticketPlanTargetMoved === true;
                 try {
                     validatePaperBracketLevels(position ? (position.side === 'long' ? 'buy' : 'sell') : sideForPlan, levels.entry, levels.stopLoss, levels.takeProfit);
                     if (position) {
@@ -662,11 +769,24 @@ export function registerTradeTicket(): () => void {
                         persist();
                     } else {
                         selectSide(sideForPlan);
+                        previewStopActive = draggedStopActive;
+                        previewTargetActive = draggedTargetActive;
                     }
                     const times = knownPlanTimes ?? planTimes();
                     writePositionPlan(levels, times);
                     setFeedback();
                 } catch (error) {
+                    if (!position) {
+                        // Preview drags may cross entry: keep the level, show "!", and block
+                        // submission until the user fixes it or removes it with minus.
+                        previewStopActive = draggedStopActive;
+                        previewTargetActive = draggedTargetActive;
+                        const times = knownPlanTimes ?? planTimes();
+                        writePositionPlan(levels, times);
+                        setFeedback(error instanceof Error ? error.message : 'That chart level is not valid.');
+                        render();
+                        return;
+                    }
                     setFeedback(error instanceof Error ? error.message : 'That chart level is not valid.');
                     const restored = position
                         ? { entry: position.entryPrice, stopLoss: position.stopLoss ?? defaultLevelAt(position.side, position.entryPrice, 'stopLoss'), takeProfit: position.takeProfit ?? defaultLevelAt(position.side, position.entryPrice, 'takeProfit') }
@@ -724,6 +844,67 @@ export function registerTradeTicket(): () => void {
             tradeValueInput.addEventListener('input', () => { setFeedback(); renderAndEstimate(); });
             entryInput.addEventListener('input', () => { setFeedback(); renderAndEstimate(); });
             entryInput.addEventListener('change', () => { if (!account.position) renderAndEstimate(); });
+            const setPreviewLevel = (level: 'stopLoss' | 'takeProfit', price: number): void => {
+                if (account.position || !Number.isFinite(price) || price <= 0) return;
+                const current = positionPlanLevels(findPlan()) ?? knownPlanLevels;
+                const reference = entryPrice() ?? lastBar?.close ?? current?.entry;
+                if (reference === undefined) return;
+                const levels: PositionPlanLevels = {
+                    entry: reference,
+                    stopLoss: current?.stopLoss ?? defaultLevelAt(side === 'buy' ? 'long' : 'short', reference, 'stopLoss'),
+                    takeProfit: current?.takeProfit ?? defaultLevelAt(side === 'buy' ? 'long' : 'short', reference, 'takeProfit'),
+                };
+                levels[level] = price;
+                if (level === 'stopLoss') previewStopActive = true;
+                else previewTargetActive = true;
+                writePositionPlan(levels, undefined, level === 'stopLoss' ? { stop: true, target: undefined } as { stop: boolean; target: boolean } : { stop: undefined, target: true } as unknown as { stop: boolean; target: boolean });
+                setFeedback();
+                render();
+            };
+            const bindExitControls = (
+                level: 'stopLoss' | 'takeProfit',
+                checkbox: HTMLInputElement,
+                pctInput: HTMLInputElement,
+                priceInput: HTMLInputElement,
+            ): void => {
+                checkbox.addEventListener('change', () => {
+                    if (account.position) { render(); return; }
+                    if (!checkbox.checked) {
+                        if (level === 'stopLoss') previewStopActive = false;
+                        else previewTargetActive = false;
+                        syncPlanningDrawing(false);
+                        setFeedback();
+                        render();
+                        return;
+                    }
+                    const current = positionPlanLevels(findPlan()) ?? knownPlanLevels;
+                    const reference = entryPrice() ?? lastBar?.close ?? current?.entry;
+                    if (reference === undefined) { checkbox.checked = false; return; }
+                    const direction = side === 'buy' ? 1 : -1;
+                    const sign = level === 'takeProfit' ? 1 : -1;
+                    setPreviewLevel(level, reference * (1 + sign * direction * DEFAULT_PLAN_LEVEL_FRACTION));
+                });
+                const applyPct = (): void => {
+                    if (account.position || pctInput.value.trim() === '') return;
+                    const pct = Number(pctInput.value);
+                    if (!Number.isFinite(pct) || pct < 0) return;
+                    const current = positionPlanLevels(findPlan()) ?? knownPlanLevels;
+                    const reference = entryPrice() ?? lastBar?.close ?? current?.entry;
+                    if (reference === undefined) return;
+                    const direction = side === 'buy' ? 1 : -1;
+                    const sign = level === 'takeProfit' ? 1 : -1;
+                    setPreviewLevel(level, reference * (1 + sign * direction * pct / 100));
+                };
+                const applyPrice = (): void => {
+                    if (account.position) return;
+                    const price = Number(priceInput.value);
+                    if (Number.isFinite(price) && price > 0) setPreviewLevel(level, price);
+                };
+                pctInput.addEventListener('change', applyPct);
+                priceInput.addEventListener('change', applyPrice);
+            };
+            bindExitControls('takeProfit', tpOnInput, tpPctInput, tpPriceInput);
+            bindExitControls('stopLoss', slOnInput, slPctInput, slPriceInput);
             for (const button of panel.querySelectorAll<HTMLButtonElement>('[data-side]')) {
                 if (button === placeButton) continue;
                 button.addEventListener('click', () => {
@@ -735,7 +916,7 @@ export function registerTradeTicket(): () => void {
                 });
             }
 
-            placeButton.addEventListener('click', () => {
+            const placeOrder = (): void => {
                 setFeedback();
                 const notional = readNumber(tradeValueInput);
                 if (notional === undefined) { setFeedback('Enter a trade value greater than zero.'); return; }
@@ -744,8 +925,13 @@ export function registerTradeTicket(): () => void {
                 try {
                     const quantity = paperQuantityForNotional(notional, price);
                     const levels = positionPlanLevels(findPlan());
-                    const stopLoss = levels?.stopLoss;
-                    const takeProfit = levels?.takeProfit;
+                    if (hasInvalidPreview(levels)) {
+                        setFeedback('Fix the TP / SL marked with ! first.');
+                        render();
+                        return;
+                    }
+                    const stopLoss = previewStopActive ? levels?.stopLoss : undefined;
+                    const takeProfit = previewTargetActive ? levels?.takeProfit : undefined;
                     account = placePaperOrder(account, {
                         symbol: ctx.symbol,
                         side,
@@ -756,13 +942,17 @@ export function registerTradeTicket(): () => void {
                         ...(typeInput.value === 'limit' ? { price } : {}),
                         ...(lastBar ? { bar: lastBar } : {}),
                     });
+                    // The placed paper position's real brackets are active on the chart.
+                    previewStopActive = stopLoss !== undefined;
+                    previewTargetActive = takeProfit !== undefined;
                     persist();
                     initializePosition();
                     render();
                 } catch (error) {
                     setFeedback(error instanceof Error ? error.message : 'Could not place the paper order.');
                 }
-            });
+            };
+            placeButton.addEventListener('click', placeOrder);
 
             maxSizeButton.addEventListener('click', () => {
                 const available = paperBuyingPower(account, accountMark());
@@ -826,6 +1016,7 @@ export function registerTradeTicket(): () => void {
                     offBar?.();
                     offMarket?.();
                     offDrawingEdit?.();
+                    offDrawingClick?.();
                     offDrawingRemoved?.();
                     offDrawingHistory?.();
                     activeChart = chart;
@@ -848,6 +1039,8 @@ export function registerTradeTicket(): () => void {
                         planDrawingId = null;
                         knownPlanLevels = null;
                         knownPlanTimes = null;
+                        previewStopActive = false;
+                        previewTargetActive = false;
                         for (const drawing of chart.drawings.all()) {
                             if (isPositionPlan(drawing)) chart.drawings.show(drawing.id, drawing.text?.value === positionPlanLabel(event.symbol));
                             else if (isPaperTradeLine(drawing)) {
@@ -859,6 +1052,34 @@ export function registerTradeTicket(): () => void {
                     });
                     offDrawingEdit = chart.on('drawing:edited', ({ id }) => {
                         if (id === planDrawingId) commitPositionPlan(id);
+                    });
+                    offDrawingClick = chart.on('drawing:click', ({ id, part }) => {
+                        if (activeChart !== chart || syncingDrawing || !part?.startsWith('ticket-')) return;
+                        const drawing = findPlan(ctx.symbol);
+                        if (!drawing || drawing.id !== id) return;
+                        if (part === 'ticket-submit') {
+                            placeOrder();
+                        } else if (part === 'ticket-cancel') {
+                            if (account.position) {
+                                setFeedback('Close the open paper position first; chart minus only clears the preview.');
+                            } else {
+                                previewStopActive = false;
+                                previewTargetActive = false;
+                                syncPlanningDrawing(true);
+                                setFeedback();
+                            }
+                            render();
+                        } else if (part === 'ticket-stop-remove' || part === 'ticket-target-remove') {
+                            const level = part === 'ticket-stop-remove' ? 'stopLoss' : 'takeProfit';
+                            if (account.position) resetPlanLevel(level);
+                            else {
+                                if (level === 'stopLoss') previewStopActive = false;
+                                else previewTargetActive = false;
+                                syncPlanningDrawing(false);
+                                setFeedback();
+                                render();
+                            }
+                        }
                     });
                     offDrawingRemoved = chart.on('drawing:removed', ({ id }) => {
                         if (syncingDrawing) return;
@@ -893,6 +1114,7 @@ export function registerTradeTicket(): () => void {
                     offBar?.();
                     offMarket?.();
                     offDrawingEdit?.();
+                    offDrawingClick?.();
                     offDrawingRemoved?.();
                     offDrawingHistory?.();
                     activeChart = null;

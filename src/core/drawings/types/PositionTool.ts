@@ -2,6 +2,7 @@ import { msg } from '../../i18n/message';
 import type { MessageLike, Translator } from '../../i18n/types';
 import { localizeNumberText, textOf } from '../../i18n/text';
 import { Drawing, type AnchorSlot, type SerializedDrawing } from '../Drawing';
+import type { DrawingHit } from '../Drawing';
 import type { Projector } from '../geometry';
 import type { SettingsSchema } from '../schema';
 import { LINE_FIELDS, TEXT_SIZE_OPTIONS } from '../schema';
@@ -110,6 +111,50 @@ export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
 export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
 /** Centers the idle TP/SL tags just outside the fixed Market badge. */
 export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 6;
+/** Preview entry row pieces (TradingView-style): minus circle, Buy/Sell button, units tag. */
+export const TICKET_PLAN_MINUS_RADIUS = 9;
+export const TICKET_PLAN_SIDE_BUTTON_WIDTH = 52;
+export const TICKET_PLAN_ROW_GAP = 6;
+/** Long TP/SL tag width; both levels share it so the tags line up. */
+export const TICKET_PLAN_LONG_TAG_WIDTH = 168;
+/** Small grey drag-grip plate shown at the left of TP/SL tags. */
+export const TICKET_PLAN_GRIP_WIDTH = 14;
+
+/** Horizontal layout of one preview row: [minus] gap [button] gap [tag]. */
+export function ticketPlanRowLayout(plotWidth: number): { minusX: number; buttonX: number; tagX: number; tagRight: number; spineX: number } {
+    const { buyX, stopX } = ticketPlanMarkerLayout(plotWidth);
+    const tagRight = Math.max(buyX + TICKET_PLAN_ENTRY_BADGE_WIDTH, Math.min(buyX + ticketPlanEntryTagWidth(plotWidth), Math.max(0, plotWidth - 2)));
+    const buttonX = Math.max(TICKET_PLAN_MINUS_RADIUS * 2 + TICKET_PLAN_ROW_GAP * 2, buyX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_SIDE_BUTTON_WIDTH);
+    const minusX = Math.max(TICKET_PLAN_MINUS_RADIUS, buttonX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS);
+    return { minusX, buttonX, tagX: buyX, tagRight, spineX: stopX };
+}
+
+/** Width of the dark entry tag. It keeps the established 96px badge on normal plots, then
+ *  grows only when a narrow plot would otherwise squeeze out the quantity/type text. */
+export function ticketPlanEntryTagWidth(plotWidth: number): number {
+    const { stubStart } = ticketPlanMarkerLayout(plotWidth);
+    const available = stubStart - 14;
+    const buttonAndGaps = TICKET_PLAN_ROW_GAP + TICKET_PLAN_SIDE_BUTTON_WIDTH + TICKET_PLAN_ROW_GAP + TICKET_PLAN_MINUS_RADIUS * 2;
+    return Math.max(TICKET_PLAN_ENTRY_BADGE_WIDTH, available - buttonAndGaps);
+}
+
+/** Rectangle of a level tag (small idle tag or long ticked/dragged tag) for painting + hit-testing.
+ *  Long tags keep the established 168px width when the plot allows it, and shrink only far
+ *  enough to keep the minus circle on-screen on narrow plots. */
+export function ticketPlanTagRect(layout: { tagX: number; tagRight: number; buttonX?: number }, y: number, plotHeight: number, long: boolean): { x: number; top: number; width: number; height: number } {
+    const desired = long ? TICKET_PLAN_LONG_TAG_WIDTH : TICKET_PLAN_LEVEL_BUTTON_WIDTH;
+    const minLeft = layout.buttonX !== undefined
+        ? Math.max(0, layout.buttonX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS * 2 - TICKET_PLAN_ROW_GAP * 2)
+        : 0;
+    const width = long ? Math.max(TICKET_PLAN_LEVEL_BUTTON_WIDTH, Math.min(desired, layout.tagRight - minLeft)) : desired;
+    const x = long ? layout.tagRight - width : layout.tagX;
+    return {
+        x,
+        top: Math.max(2, Math.min(y - TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, plotHeight - TICKET_PLAN_LEVEL_BUTTON_HEIGHT - 2)),
+        width,
+        height: TICKET_PLAN_LEVEL_BUTTON_HEIGHT,
+    };
+}
 
 /** Shared rectangle for painting and hit-testing a ticket's compact TP/SL pill. */
 export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHeight: number): { x: number; top: number; width: number; height: number } {
@@ -185,6 +230,15 @@ export class PositionTool extends Drawing {
     priceLinePrice!: number | undefined;
     /** Fixed base-unit quantity used for the ticket plan's live quote-currency P/L preview. */
     plannedQuantity!: number | undefined;
+    /** Preview only: TP ticked in the order panel (long amount tag). */
+    ticketPlanTargetActive!: boolean;
+    /** Preview only: SL ticked in the order panel (long amount tag). */
+    ticketPlanStopActive!: boolean;
+    /** Preview entry tag suffix: 'Market' | 'Limit' | 'Stop'. */
+    ticketPlanOrderTypeLabel!: string | undefined;
+    /** Preview only: level sits on the wrong side of entry (red "!" badge). */
+    ticketPlanStopInvalid!: boolean;
+    ticketPlanTargetInvalid!: boolean;
 
     /** Last replay, keyed by the bars fingerprint + the levels + the time span. */
     private tradeCache: { key: string; trade: PositionTrade } | null = null;
@@ -205,6 +259,10 @@ export class PositionTool extends Drawing {
         if (this.dragHandlesOnly === undefined) this.dragHandlesOnly = false;
         if (this.ticketPlanStopMoved === undefined) this.ticketPlanStopMoved = false;
         if (this.ticketPlanTargetMoved === undefined) this.ticketPlanTargetMoved = false;
+        if (this.ticketPlanTargetActive === undefined) this.ticketPlanTargetActive = false;
+        if (this.ticketPlanStopActive === undefined) this.ticketPlanStopActive = false;
+        if (this.ticketPlanStopInvalid === undefined) this.ticketPlanStopInvalid = false;
+        if (this.ticketPlanTargetInvalid === undefined) this.ticketPlanTargetInvalid = false;
     }
 
     /**
@@ -367,8 +425,8 @@ export class PositionTool extends Drawing {
      * collapse onto one direction. R:R (each side's distance from entry) is preserved.
      */
     override constrainHandleDrag(index: number): void {
-        if (this.dragHandlesOnly && index === 1) this.ticketPlanStopMoved = true;
-        if (this.dragHandlesOnly && index === 2) this.ticketPlanTargetMoved = true;
+        if (this.dragHandlesOnly && index === 1) { this.ticketPlanStopMoved = true; this.ticketPlanStopActive = true; }
+        if (this.dragHandlesOnly && index === 2) { this.ticketPlanTargetMoved = true; this.ticketPlanTargetActive = true; }
         const entry = this.anchors[0];
         const stop = this.anchors[1];
         const target = this.anchors[2];
@@ -523,7 +581,7 @@ export class PositionTool extends Drawing {
     hitTest(px: number, py: number, proj: Projector, tol: number): boolean {
         if (this.dragHandlesOnly) {
             const handle = this.hitHandle(px, py, proj, tol);
-            return handle === 1 || handle === 2;
+            return handle === 1 || handle === 2 || handle === 3 || handle === 4 || handle === 5 || handle === 6;
         }
         const b = this.box(proj);
         if (!b) return false;
@@ -567,14 +625,54 @@ export class PositionTool extends Drawing {
         return marketY + (aboveMarket ? -TICKET_PLAN_IDLE_BUTTON_OFFSET : TICKET_PLAN_IDLE_BUTTON_OFFSET);
     }
 
+    /** Whether a level tag is shown long (ticked in the panel or dragged on the chart). */
+    ticketPlanLevelActive(index: 1 | 2): boolean {
+        return index === 1
+            ? this.ticketPlanStopActive || this.ticketPlanStopMoved
+            : this.ticketPlanTargetActive || this.ticketPlanTargetMoved;
+    }
+
+    /** Named click targets for the preview buttons. `drawing:click` carries the part to the
+     *  host (the playground ticket), which performs the preview/order action. */
+    override hitInfo(px: number, py: number, proj: Projector, _tol: number): DrawingHit | null {
+        if (!this.dragHandlesOnly) return null;
+        const handle = this.hitHandle(px, py, proj, 0);
+        const part = handle === 3 ? 'ticket-cancel'
+            : handle === 4 ? 'ticket-submit'
+                : handle === 5 ? 'ticket-stop-remove'
+                    : handle === 6 ? 'ticket-target-remove'
+                        : null;
+        return part ? { part, cursor: 'pointer' } : null;
+    }
+
+    /** The chart buttons are host actions, not drawing edits: claiming the click here would
+     *  serialize an unchanged drawing. Return false and let `drawing:click` carry the part;
+     *  UserDrawingController then suppresses its settings popup for these ticket parts. */
+    override onClick(_part: string | null): boolean {
+        return false;
+    }
+
     hitHandle(px: number, py: number, proj: Projector, tol: number): number {
         if (this.dragHandlesOnly) {
-            const buttonLeft = ticketPlanMarkerLayout(proj.width).buyX;
+            const layout = ticketPlanRowLayout(proj.width);
+            const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+            // Entry minus circle cancels the preview order (handle 3); entry Buy/Sell button places it (handle 4).
+            if (marketY != null) {
+                const dy = py - marketY;
+                if (Math.hypot(px - layout.minusX, dy) <= TICKET_PLAN_MINUS_RADIUS + 2) return 3;
+                if (px >= layout.buttonX && px <= layout.buttonX + TICKET_PLAN_SIDE_BUTTON_WIDTH
+                    && py >= marketY - TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2 && py <= marketY + TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2) return 4;
+            }
             for (const index of [1, 2] as const) {
                 const y = this.ticketPlanButtonY(index, proj);
                 if (y == null) continue;
-                const rect = ticketPlanLevelButtonRect(buttonLeft, y, proj.height);
+                const rect = ticketPlanTagRect(layout, y, proj.height, this.ticketPlanLevelActive(index));
                 if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return index;
+                // Long-tag minus circle sits left of the tag (handles 5 = SL minus, 6 = TP minus).
+                if (this.ticketPlanLevelActive(index)) {
+                    const minusX = rect.x - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS;
+                    if (Math.hypot(px - minusX, py - (rect.top + rect.height / 2)) <= TICKET_PLAN_MINUS_RADIUS + 2) return index === 1 ? 5 : 6;
+                }
             }
         }
         return handleAt(px, py, this.handlePoints(proj), tol + 3);
@@ -637,6 +735,11 @@ export class PositionTool extends Drawing {
                 dragHandlesOnly: true,
                 ticketPlanStopMoved: this.ticketPlanStopMoved,
                 ticketPlanTargetMoved: this.ticketPlanTargetMoved,
+                ticketPlanStopActive: this.ticketPlanStopActive,
+                ticketPlanTargetActive: this.ticketPlanTargetActive,
+                ticketPlanStopInvalid: this.ticketPlanStopInvalid,
+                ticketPlanTargetInvalid: this.ticketPlanTargetInvalid,
+                ...(this.ticketPlanOrderTypeLabel !== undefined ? { ticketPlanOrderTypeLabel: this.ticketPlanOrderTypeLabel } : {}),
             } : {}),
             ...(this.priceLinePrice !== undefined ? { priceLinePrice: this.priceLinePrice } : {}),
             ...(this.plannedQuantity !== undefined ? { plannedQuantity: this.plannedQuantity } : {}),
@@ -662,6 +765,11 @@ export class PositionTool extends Drawing {
         if (typeof props.dragHandlesOnly === 'boolean') this.dragHandlesOnly = props.dragHandlesOnly;
         if (typeof props.ticketPlanStopMoved === 'boolean') this.ticketPlanStopMoved = props.ticketPlanStopMoved;
         if (typeof props.ticketPlanTargetMoved === 'boolean') this.ticketPlanTargetMoved = props.ticketPlanTargetMoved;
+        if (typeof props.ticketPlanStopActive === 'boolean') this.ticketPlanStopActive = props.ticketPlanStopActive;
+        if (typeof props.ticketPlanTargetActive === 'boolean') this.ticketPlanTargetActive = props.ticketPlanTargetActive;
+        if (typeof props.ticketPlanStopInvalid === 'boolean') this.ticketPlanStopInvalid = props.ticketPlanStopInvalid;
+        if (typeof props.ticketPlanTargetInvalid === 'boolean') this.ticketPlanTargetInvalid = props.ticketPlanTargetInvalid;
+        if (typeof props.ticketPlanOrderTypeLabel === 'string') this.ticketPlanOrderTypeLabel = props.ticketPlanOrderTypeLabel;
         if (typeof props.priceLinePrice === 'number' && Number.isFinite(props.priceLinePrice)) this.priceLinePrice = props.priceLinePrice;
         if (typeof props.plannedQuantity === 'number' && Number.isFinite(props.plannedQuantity) && props.plannedQuantity > 0) this.plannedQuantity = props.plannedQuantity;
     }

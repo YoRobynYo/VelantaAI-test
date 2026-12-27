@@ -162,49 +162,46 @@ describe('DrawingPainter position tool handles', () => {
         expect(circles().some(({ x, y, fill }) => x === 20 && y === 30 && fill === '#00ff00')).toBe(true);
     });
 
-    it('ticket plan paints compact side-colored ranges, a fixed Market marker, full level guides, and three connected dots', () => {
+    it('ticket plan paints the split Buy pill and units tag with grey idle TP/SL tags', () => {
         const d = position();
         d.dragHandlesOnly = true;
         d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
         const { ctx, texts, fills, coloredSegments } = positionRecordingCtx();
 
         new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme);
 
-        expect(texts()).toEqual(['BUY · MARKET']);
-        expect(texts().some((text) => text.includes('−') || text.includes('+'))).toBe(false);
-        expect(fills()).toHaveLength(2);
-        expect(fills().every(({ alpha }) => alpha > 0 && alpha <= 0.13)).toBe(true);
-        expect(fills().every(({ x, w }) => x === 128 && w === 72)).toBe(true); // shading is limited to the right side
-        expect(coloredSegments()).toEqual([
-            { x1: 0, y1: 60, x2: 200, y2: 60, color: '#ff0000' }, // Buy SL below Market
-            { x1: 0, y1: 30, x2: 200, y2: 30, color: '#00ff00' }, // Buy TP above Market
+        expect(texts()).toEqual(['Buy', '2.000 | Market']);
+        expect(fills()).toHaveLength(0); // unticked TP/SL have no shaded profit/risk zones
+        expect(coloredSegments()).toContainEqual(
             { x1: 0, y1: 45, x2: 200, y2: 45, color: '#2962ff' }, // fixed Market
-            { x1: 124, y1: 21, x2: 124, y2: 69, color: '#2962ff' }, // TradingView short three-dot spine around Market
-        ]);
+        );
+        expect(coloredSegments().some(({ y1, y2 }) => y1 === 60 && y2 === 60)).toBe(false); // unticked SL has no guide
+        expect(coloredSegments().some(({ y1, y2 }) => y1 === 30 && y2 === 30)).toBe(false); // unticked TP has no guide
     });
 
-    it('paints value-free TP and SL buttons aligned with the fixed middle Market badge', () => {
+    it('paints long ticked TP/SL amount tags starting at the Buy pill and ending at the entry tag', () => {
         const d = position();
         d.dragHandlesOnly = true;
         d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
         const overlay = positionRecordingCtx();
         const painter = new DrawingPainter();
         painter.paintAll(overlay.ctx, [d], fakeProjector(), theme);
         painter.paintAxisTags(overlay.ctx, [d], fakeProjector(), theme, () => '');
 
         const positions = overlay.textPositions();
-        const market = positions.find(({ text }) => text === 'BUY · MARKET')!;
-        const stop = positions.find(({ text }) => text === 'SL')!;
-        const target = positions.find(({ text }) => text === 'TP')!;
-        expect([stop.text, target.text]).toEqual(['SL', 'TP']);
-        expect(stop.fill).toBe('#ff0000');
-        expect(target.fill).toBe('#00ff00');
-        expect(stop.x - 19.5).toBe(market.x - 48);
-        expect(target.x - 19.5).toBe(market.x - 48);
-        expect(stop.y - market.y).toBe(24);
-        expect(market.y - target.y).toBe(24);
-        expect(overlay.segments()).toContainEqual({ x1: 53, y1: 78, x2: 58, y2: 69 }); // same crisp pointed outline, fixed below Market
-        expect(overlay.segments()).toContainEqual({ x1: 58, y1: 69, x2: 53, y2: 60 });
+        expect(positions.map(({ text }) => text)).toEqual([
+            'Buy', '2.000 | Market',
+            'TP 70.00', 'Market 55.00', 'SL 40.00',
+            '2.000', '|', '−20 USD',
+            '2.000', '|', '+40 USD',
+        ]);
+        // Entry pill/tag and both long tags share the same right edge (plotWidth 200).
+        expect(positions[0]!.x).toBeLessThan(positions[1]!.x);
+        expect(overlay.segments()).toContainEqual({ x1: 124, y1: 30, x2: 124, y2: 60 }); // true-price spine joins TP/entry/SL rings
     });
 
     it('mirrors Sell levels and uses red Market with orange SL and green TP price-axis tags', () => {
@@ -215,54 +212,63 @@ describe('DrawingPainter position tool handles', () => {
         })! as PositionTool;
         d.dragHandlesOnly = true;
         d.priceLinePrice = 50;
+        d.plannedQuantity = 3;
         d.lossColor = '#f5a623';
         d.profitColor = '#089981';
         const idle = positionRecordingCtx();
 
         new DrawingPainter().paintAll(idle.ctx, [d], fakeProjector(), theme);
 
-        expect(idle.texts()).toEqual(['SELL · MARKET']);
-        expect(idle.coloredSegments()).toEqual([
-            { x1: 0, y1: 40, x2: 200, y2: 40, color: '#f5a623' }, // Sell SL above Market
-            { x1: 0, y1: 70, x2: 200, y2: 70, color: '#089981' }, // Sell TP below Market
+        expect(idle.texts()).toEqual(['Sell', '3.000 | Market']);
+        expect(idle.coloredSegments()).toContainEqual(
             { x1: 0, y1: 50, x2: 200, y2: 50, color: BEARISH }, // fixed Sell Market
-            { x1: 124, y1: 26, x2: 124, y2: 74, color: BEARISH }, // TradingView short spine around Market
-        ]);
+        );
+        expect(idle.coloredSegments().some(({ y1, y2 }) => y1 === 40 && y2 === 40)).toBe(false); // unticked SL has no guide
+        expect(idle.coloredSegments().some(({ y1, y2 }) => y1 === 70 && y2 === 70)).toBe(false); // unticked TP has no guide
 
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
         const tags = positionRecordingCtx();
         new DrawingPainter().paintAxisTags(tags.ctx, [d], fakeProjector(), theme, () => '');
-        expect(tags.texts().slice(0, 3).map((text) => text.split(' ')[0])).toEqual(['Market', 'SL', 'TP']);
-        expect(tags.texts().slice(-2)).toEqual(['SL', 'TP']);
-        expect(tags.texts()[0]).toContain('50');
-        expect(tags.texts()[1]).toContain('60');
-        expect(tags.texts()[2]).toContain('30');
+        expect(tags.texts()).toEqual([
+            'SL 60.00', 'Market 50.00', 'TP 30.00',
+            '3.000', '|', '−30 USD',
+            '3.000', '|', '+60 USD',
+        ]);
     });
 
-    it('moves only the dragged SL guide and keeps the compact shading and updated price level after release', () => {
+    it('dragging a level activates its long tag and shades only the dragged side', () => {
         const d = position();
         d.dragHandlesOnly = true;
         d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
         const idle = positionRecordingCtx();
         new DrawingPainter().paintAll(idle.ctx, [d], fakeProjector(), theme);
         const idleFills = idle.fills();
 
         d.anchors[1]!.price = 45; // simulate the stop box moving toward the fixed entry
+        d.dragHandle(1, { time: 20, price: 45 });
+        d.constrainHandleDrag(1);
         const { ctx, texts, fills, coloredSegments } = positionRecordingCtx();
 
         new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme, { dragged: 'position' });
+        // The spine is painted by paintAll; capture it before the axis-tag pass below.
+        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 124 && y1 === 45 && x2 === 124 && y2 === 55)).toBe(true);
+        new DrawingPainter().paintAxisTags(ctx, [d], fakeProjector(), theme, () => '');
 
-        expect(fills()).toHaveLength(2);
+        expect(fills()).toHaveLength(1); // only the dragged SL zone is shaded
         expect(fills().every(({ alpha }) => alpha > 0 && alpha <= 0.13)).toBe(true);
-        expect(idleFills[1]!.h).toBe(10);
-        expect(fills()[1]!.h).toBe(5); // risk fill follows the moved stop
-        expect(texts()).toEqual(['BUY · MARKET']); // no transient amount labels
+        expect(idleFills).toHaveLength(0);
+        expect(fills()[0]!.h).toBe(5); // entry 50 (y50) to dragged stop 45 (y55)
+        expect(texts()).toEqual(['Buy', '2.000 | Market', 'Market 55.00', 'SL 45.00', '2.000', '|', '−10 USD', 'TP']);
         expect(coloredSegments()).toContainEqual({ x1: 0, y1: 55, x2: 200, y2: 55, color: '#ff0000' });
         expect(coloredSegments()).toContainEqual({ x1: 0, y1: 45, x2: 200, y2: 45, color: '#2962ff' });
 
         const released = positionRecordingCtx();
         new DrawingPainter().paintAll(released.ctx, [d], fakeProjector(), theme);
-        expect(released.fills()[1]!.h).toBe(5); // the updated range remains shaded after release
-        expect(released.texts()).toEqual(['BUY · MARKET']);
+        new DrawingPainter().paintAxisTags(released.ctx, [d], fakeProjector(), theme, () => '');
+        expect(released.fills()).toHaveLength(1); // the dragged level stays long/active after release
+        expect(released.texts()).toEqual(['Buy', '2.000 | Market', 'Market 55.00', 'SL 45.00', '2.000', '|', '−10 USD', 'TP']);
     });
 });
 
