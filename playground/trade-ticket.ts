@@ -587,7 +587,9 @@ export function registerTradeTicket(): () => void {
                     previewStopActive = stopActive;
                     previewTargetActive = targetActive;
                 }
-                const planSide = planPosition?.side === 'short' || (!planPosition && (levels.takeProfit > levels.entry || (levels.takeProfit === levels.entry && side === 'sell'))) ? 'sell' : 'buy';
+                // A preview follows the panel side. Inferring it from the TP direction flips
+                // Buy/Sell whenever TP sits on its correct side, flagging valid levels invalid.
+                const planSide = planPosition ? (planPosition.side === 'short' ? 'sell' : 'buy') : side;
                 const stopInvalid = !planPosition && stopActive && levelInvalid(planSide, levels.entry, 'stopLoss', levels.stopLoss);
                 const targetInvalid = !planPosition && targetActive && levelInvalid(planSide, levels.entry, 'takeProfit', levels.takeProfit);
                 const notional = planPosition
@@ -1075,6 +1077,16 @@ export function registerTradeTicket(): () => void {
                             else {
                                 if (level === 'stopLoss') previewStopActive = false;
                                 else previewTargetActive = false;
+                                syncPlanningDrawing(false);
+                                setFeedback();
+                                render();
+                            }
+                        } else if (part === 'ticket-stop-open' || part === 'ticket-target-open') {
+                            // A simple click on a small grey TP/SL tag expands only that level
+                            // into its long amount tag; the other level stays small and grey.
+                            if (!account.position) {
+                                if (part === 'ticket-stop-open') previewStopActive = true;
+                                else previewTargetActive = true;
                                 syncPlanningDrawing(false);
                                 setFeedback();
                                 render();

@@ -77,15 +77,16 @@ describe('drawings/position tools', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
         d.dragHandlesOnly = true;
 
-        expect(d.handlePoints(proj)).toEqual([[36, 50], [124, 60], [124, 30]]);
-        expect(d.hitHandle(124, 60, proj, 4)).toBe(1);
-        expect(d.hitTest(124, 60, proj, 4)).toBe(true); // stop dot adjusts SL
-        expect(d.hitHandle(124, 30, proj, 4)).toBe(2);
-        expect(d.hitTest(124, 30, proj, 4)).toBe(true); // target dot adjusts TP
-        expect(d.hitHandle(36, 50, proj, 4)).toBe(4); // chart Buy pill is a click button, not a drag handle
+        // Rings sit right of the tags at one shared x (200px plot: tag 82..164, ring x 182).
+        expect(d.handlePoints(proj)).toEqual([[36, 50], [182, 60], [182, 30]]);
+        expect(d.hitHandle(182, 60, proj, 4)).toBe(1);
+        expect(d.hitTest(182, 60, proj, 4)).toBe(true); // stop dot adjusts SL
+        expect(d.hitHandle(182, 30, proj, 4)).toBe(2);
+        expect(d.hitTest(182, 30, proj, 4)).toBe(true); // target dot adjusts TP
+        expect(d.hitHandle(50, 50, proj, 4)).toBe(4); // chart Buy pill is a click button, not a drag handle
         expect(d.hitTest(36, 50, proj, 4)).toBe(true); // …so it is clickable (the ring itself still does not drag)
         expect(d.hitTest(160, 45, proj, 4)).toBe(false); // fixed Market line is not a handle
-        expect(d.hitTest(80, 50, proj, 4)).toBe(true); // inside the units|Market tag (clickable row, not a drag handle)
+        expect(d.hitHandle(120, 50, proj, 4)).toBe(-1); // inside the units|Market tag body — display only, not a handle
         expect(d.hitTest(110, 45, proj, 4)).toBe(false); // plan body is not draggable
     });
 
@@ -99,12 +100,12 @@ describe('drawings/position tools', () => {
     it('exposes entry minus, side button, and long-tag minus buttons as chart click parts', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
         d.dragHandlesOnly = true;
-        d.priceLinePrice = 50;
+        d.priceLinePrice = 55; // Market above the SL price so the three minus rows stay distinct
         d.ticketPlanStopActive = true;
         d.ticketPlanTargetActive = true;
         const wide: Projector = { ...proj, width: 1200, height: 400 };
         const layout = ticketPlanRowLayout(wide.width);
-        const marketY = 50;
+        const marketY = 45;
 
         expect(d.hitHandle(layout.minusX, marketY, wide, 0)).toBe(3);
         expect(d.hitInfo(layout.minusX, marketY, wide, 0)?.part).toBe('ticket-cancel');
@@ -112,11 +113,16 @@ describe('drawings/position tools', () => {
         expect(d.hitInfo(layout.buttonX + 26, marketY, wide, 0)?.part).toBe('ticket-submit');
 
         // Active tags use ticketPlanButtonY (idle offset until moved, then true price);
-        // minus circles sit left of each tag at that same center.
+        // every minus circle shares the one entry-row column, and every tag shares both edges.
         const stopRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(1, wide)!, wide.height, true);
         const targetRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(2, wide)!, wide.height, true);
-        const stopMinusX = stopRect.x - 6 - 9;
-        const targetMinusX = targetRect.x - 6 - 9;
+        expect(stopRect.x).toBe(layout.buttonX); // long tags start where the Buy button starts
+        expect(targetRect.x).toBe(layout.buttonX);
+        expect(stopRect.x + stopRect.width).toBe(layout.tagRight);
+        expect(targetRect.x + targetRect.width).toBe(layout.tagRight);
+        expect(layout.spineX).toBeGreaterThan(layout.tagRight); // rings clear of the tags
+        const stopMinusX = layout.minusX;
+        const targetMinusX = layout.minusX;
         const stopCy = stopRect.top + stopRect.height / 2;
         const targetCy = targetRect.top + targetRect.height / 2;
         expect(d.hitHandle(stopMinusX, stopCy, wide, 0)).toBe(5);
@@ -124,8 +130,8 @@ describe('drawings/position tools', () => {
         expect(d.hitHandle(targetMinusX, targetCy, wide, 0)).toBe(6);
         expect(d.hitInfo(targetMinusX, targetCy, wide, 0)?.part).toBe('ticket-target-remove');
         expect(d.onClick('ticket-submit')).toBe(false); // host action via drawing:click, not a drawing edit
-        expect(ticketPlanEntryTagWidth(200)).toBe(96);
-        expect(ticketPlanEntryTagWidth(1200)).toBeGreaterThan(96);
+        expect(ticketPlanEntryTagWidth(200)).toBe(82); // squeezed to fit the whole row on a narrow plot
+        expect(ticketPlanEntryTagWidth(1200)).toBe(150); // full shared width on a normal plot
     });
 
     it('keeps untouched long-plan buttons a fixed screen distance from Market until that handle is dragged', () => {
@@ -139,7 +145,8 @@ describe('drawings/position tools', () => {
         expect(d.ticketPlanButtonY(2, proj)).toBe(21); // TP above Market
         expect(d.ticketPlanButtonY(1, zoomed)).toBe(249);
         expect(d.ticketPlanButtonY(2, zoomed)).toBe(201);
-        expect(d.hitHandle(50, 249, zoomed, 0)).toBe(1); // the idle visual and hitbox share a y
+        // Idle tag hitbox: left-aligned with the entry tag (200px plot: tagX 82, 44 wide).
+        expect(d.hitHandle(100, 249, zoomed, 0)).toBe(1); // the idle visual and hitbox share a y
 
         d.dragHandle(1, { time: 5 * HR, price: 49 });
         d.constrainHandleDrag(1);

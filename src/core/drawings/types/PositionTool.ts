@@ -104,7 +104,7 @@ export const DIRECTION_OPTIONS: ReadonlyArray<{ value: string; label: MessageLik
  * prices), and the three price levels are all editable through settings.
  */
 export const TICKET_PLAN_PRICE_STUB_PX = Math.round((2 * 96) / 2.54);
-export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 96;
+export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 150;
 export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
 export const TICKET_PLAN_CONTROL_SIZE = 12;
 export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
@@ -115,39 +115,42 @@ export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + 
 export const TICKET_PLAN_MINUS_RADIUS = 9;
 export const TICKET_PLAN_SIDE_BUTTON_WIDTH = 52;
 export const TICKET_PLAN_ROW_GAP = 6;
-/** Long TP/SL tag width; both levels share it so the tags line up. */
-export const TICKET_PLAN_LONG_TAG_WIDTH = 168;
+/** Long TP/SL tag width; both levels share it so the tags line up. It spans the full entry
+ *  tag width, so every row starts and ends at the same x. */
+export const TICKET_PLAN_LONG_TAG_WIDTH = TICKET_PLAN_ENTRY_BADGE_WIDTH;
+/** Gap between a tag's right end and the ring column at its right. */
+export const TICKET_PLAN_RING_GAP = 12;
 /** Small grey drag-grip plate shown at the left of TP/SL tags. */
 export const TICKET_PLAN_GRIP_WIDTH = 14;
 
-/** Horizontal layout of one preview row: [minus] gap [button] gap [tag]. */
+/** Horizontal layout of one preview row: [minus] gap [button] gap [tag] gap [ring].
+ *  Anchored from the right so all three rows share one minus column, one tag left edge and
+ *  one tag right edge, with the ring column clear of the tags: the rings sit between the
+ *  tags and the price axis, never on top of a tag. Only on a very narrow plot do the pieces
+ *  squeeze, and then they compress in place instead of running off either edge. */
 export function ticketPlanRowLayout(plotWidth: number): { minusX: number; buttonX: number; tagX: number; tagRight: number; spineX: number } {
-    const { buyX, stopX } = ticketPlanMarkerLayout(plotWidth);
-    const tagRight = Math.max(buyX + TICKET_PLAN_ENTRY_BADGE_WIDTH, Math.min(buyX + ticketPlanEntryTagWidth(plotWidth), Math.max(0, plotWidth - 2)));
-    const buttonX = Math.max(TICKET_PLAN_MINUS_RADIUS * 2 + TICKET_PLAN_ROW_GAP * 2, buyX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_SIDE_BUTTON_WIDTH);
+    const ringX = Math.max(0, plotWidth - TICKET_PLAN_RING_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
+    const tagRight = Math.max(0, ringX - TICKET_PLAN_RING_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
+    const width = Math.min(TICKET_PLAN_ENTRY_BADGE_WIDTH, Math.max(0, tagRight - (TICKET_PLAN_MINUS_RADIUS * 2 + TICKET_PLAN_ROW_GAP * 2 + TICKET_PLAN_SIDE_BUTTON_WIDTH)));
+    const tagX = Math.max(0, tagRight - width);
+    const buttonX = Math.max(TICKET_PLAN_MINUS_RADIUS, tagX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_SIDE_BUTTON_WIDTH);
     const minusX = Math.max(TICKET_PLAN_MINUS_RADIUS, buttonX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS);
-    return { minusX, buttonX, tagX: buyX, tagRight, spineX: stopX };
+    return { minusX, buttonX, tagX, tagRight, spineX: ringX };
 }
 
-/** Width of the dark entry tag. It keeps the established 96px badge on normal plots, then
- *  grows only when a narrow plot would otherwise squeeze out the quantity/type text. */
+/** Width of the dark entry tag: the shared row width, squeezed only when the plot itself
+ *  cannot hold the full row. */
 export function ticketPlanEntryTagWidth(plotWidth: number): number {
-    const { stubStart } = ticketPlanMarkerLayout(plotWidth);
-    const available = stubStart - 14;
-    const buttonAndGaps = TICKET_PLAN_ROW_GAP + TICKET_PLAN_SIDE_BUTTON_WIDTH + TICKET_PLAN_ROW_GAP + TICKET_PLAN_MINUS_RADIUS * 2;
-    return Math.max(TICKET_PLAN_ENTRY_BADGE_WIDTH, available - buttonAndGaps);
+    const layout = ticketPlanRowLayout(plotWidth);
+    return Math.max(0, layout.tagRight - layout.tagX);
 }
 
 /** Rectangle of a level tag (small idle tag or long ticked/dragged tag) for painting + hit-testing.
- *  Long tags keep the established 168px width when the plot allows it, and shrink only far
- *  enough to keep the minus circle on-screen on narrow plots. */
+ *  Long tags start where the Buy/Sell button starts and end where the entry tag ends; idle tags
+ *  keep the small width, left-aligned with the entry tag. */
 export function ticketPlanTagRect(layout: { tagX: number; tagRight: number; buttonX?: number }, y: number, plotHeight: number, long: boolean): { x: number; top: number; width: number; height: number } {
-    const desired = long ? TICKET_PLAN_LONG_TAG_WIDTH : TICKET_PLAN_LEVEL_BUTTON_WIDTH;
-    const minLeft = layout.buttonX !== undefined
-        ? Math.max(0, layout.buttonX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS * 2 - TICKET_PLAN_ROW_GAP * 2)
-        : 0;
-    const width = long ? Math.max(TICKET_PLAN_LEVEL_BUTTON_WIDTH, Math.min(desired, layout.tagRight - minLeft)) : desired;
-    const x = long ? layout.tagRight - width : layout.tagX;
+    const x = long && layout.buttonX !== undefined ? Math.min(layout.buttonX, layout.tagX) : layout.tagX;
+    const width = long ? Math.max(0, layout.tagRight - x) : TICKET_PLAN_LEVEL_BUTTON_WIDTH;
     return {
         x,
         top: Math.max(2, Math.min(y - TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, plotHeight - TICKET_PLAN_LEVEL_BUTTON_HEIGHT - 2)),
@@ -168,15 +171,10 @@ export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHei
 
 /** Shared chart coordinates for the fixed Market marker and the vertical TP/SL control spine. */
 export function ticketPlanMarkerLayout(plotWidth: number): { stubStart: number; buyX: number; stopX: number; targetX: number } {
-    const stubStart = Math.max(0, plotWidth - TICKET_PLAN_PRICE_STUB_PX);
-    const buyX = Math.max(2, Math.min(stubStart - TICKET_PLAN_ENTRY_BADGE_WIDTH - 14, plotWidth - TICKET_PLAN_ENTRY_BADGE_WIDTH - 2));
-    const controlX = Math.max(TICKET_PLAN_CONTROL_SIZE / 2, Math.min(plotWidth - TICKET_PLAN_CONTROL_SIZE / 2, stubStart));
-    return {
-        stubStart,
-        buyX,
-        stopX: controlX,
-        targetX: controlX,
-    };
+    const layout = ticketPlanRowLayout(plotWidth);
+    const stubStart = layout.tagRight;
+    const buyX = layout.tagX;
+    return { stubStart, buyX, stopX: layout.spineX, targetX: layout.spineX };
 }
 
 export class PositionTool extends Drawing {
@@ -615,6 +613,9 @@ export class PositionTool extends Drawing {
         const anchor = this.anchors[index];
         const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
         if (levelY == null || !this.dragHandlesOnly) return levelY;
+        // A ticked (long) tag centres on its own dotted price line; only the small idle
+        // tags float at a fixed distance from Market until dragged.
+        if (this.ticketPlanLevelActive(index)) return levelY;
         const moved = index === 1 ? this.ticketPlanStopMoved : this.ticketPlanTargetMoved;
         if (moved) return levelY;
         const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
@@ -641,7 +642,9 @@ export class PositionTool extends Drawing {
             : handle === 4 ? 'ticket-submit'
                 : handle === 5 ? 'ticket-stop-remove'
                     : handle === 6 ? 'ticket-target-remove'
-                        : null;
+                        : handle === 1 ? 'ticket-stop-open'
+                            : handle === 2 ? 'ticket-target-open'
+                                : null;
         return part ? { part, cursor: 'pointer' } : null;
     }
 
@@ -668,10 +671,9 @@ export class PositionTool extends Drawing {
                 if (y == null) continue;
                 const rect = ticketPlanTagRect(layout, y, proj.height, this.ticketPlanLevelActive(index));
                 if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return index;
-                // Long-tag minus circle sits left of the tag (handles 5 = SL minus, 6 = TP minus).
+                // Long-tag minus circle shares the entry row's minus column (5 = SL, 6 = TP).
                 if (this.ticketPlanLevelActive(index)) {
-                    const minusX = rect.x - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS;
-                    if (Math.hypot(px - minusX, py - (rect.top + rect.height / 2)) <= TICKET_PLAN_MINUS_RADIUS + 2) return index === 1 ? 5 : 6;
+                    if (Math.hypot(px - layout.minusX, py - (rect.top + rect.height / 2)) <= TICKET_PLAN_MINUS_RADIUS + 2) return index === 1 ? 5 : 6;
                 }
             }
         }

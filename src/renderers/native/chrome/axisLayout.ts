@@ -4,7 +4,7 @@
  * pane's master price scale in the leftmost column (nearest the data), and one extra
  * column per merged (own-scale) indicator to its right.
  */
-export const AXIS_MASTER_W = 64; // px — the pane master-scale column (nearest the data)
+export const AXIS_MASTER_W = 96; // px — the pane master-scale column (nearest the data); wide enough for "Market 49,800"-style level tags
 export const AXIS_MERGED_W = 56; // px — each additional merged-indicator scale column
 
 /** Thickness of the horizontal separator drawn at each stacked pane's top edge (data + gutter). */
