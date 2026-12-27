@@ -14,12 +14,14 @@ import {
     paperBuyingPower,
     paperEquity,
     paperQuantityForNotional,
+    paperRemainingQuantity,
     placePaperOrder,
     savePaperAccount,
     setPaperBrackets,
     updatePaperAccountOnBar,
     validatePaperBracketLevels,
     type PaperAccount,
+    type PaperTakeProfitLevel,
 } from './paper-account';
 
 const PANEL_ID = 'playground.trade-ticket';
@@ -28,6 +30,9 @@ const STOP_COLOR = '#f5a623';
 const TARGET_COLOR = '#089981';
 const ENTRY_COLOR = '#2962ff';
 const DEFAULT_PLAN_LEVEL_FRACTION = 0.0015;
+/** Default shares for extra TP levels: TP2 50%, TP3 20%, TP4 10% (then 10% each). */
+const EXTRA_TP_DEFAULT_FRACTIONS = [0.5, 0.2, 0.1];
+const MAX_EXTRA_TP_LEVELS = 6;
 const POSITION_PLAN_PREFIX = 'PAPER POSITION PLAN · ';
 const ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 12.75h11.5M3.25 10.25l2.5-2.5 2 1.5 4-5"/><path d="M9.75 4.25h2v2"/></svg>';
 
@@ -90,6 +95,9 @@ const CSS = `
 .vela-trade-ticket .trade-exit-row .trade-input { height: 30px; }
 .vela-trade-ticket .trade-input.bad { outline: 2px solid var(--trade-danger); outline-offset: 0; }
 .vela-trade-ticket .trade-rr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.vela-trade-ticket .trade-add-level { width: 100%; min-height: 30px; border: 1px dashed color-mix(in srgb, var(--trade-accent) 55%, var(--trade-line)); border-radius: 6px; background: transparent; color: var(--trade-accent); cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; padding: 0 9px; }
+.vela-trade-ticket .trade-add-level:disabled { cursor: not-allowed; opacity: .5; }
+.vela-trade-ticket .trade-tp-remove { min-height: 28px; padding: 0 5px; border: 0; background: none; color: var(--trade-danger); cursor: pointer; font: inherit; font-size: 11px; }
 .vela-paper-trading-strip .trade-position-pnl[data-negative="true"] { color: var(--trade-danger); }
 .vela-paper-trading-strip .trade-position-pnl[data-negative="false"] { color: #20b99a; }
 .vela-paper-trading-strip .trade-level-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--trade-line); }
@@ -135,6 +143,7 @@ interface PositionPlanLevels {
     entry: number;
     stopLoss: number;
     takeProfit: number;
+    extraTakeProfits?: number[];
 }
 
 function positionPlanLabel(symbol: string): string {
@@ -151,10 +160,20 @@ function findPositionPlan(items: SerializedDrawing[], symbol: string): Serialize
 }
 
 function positionPlanLevels(drawing: SerializedDrawing | undefined): PositionPlanLevels | null {
-    const [entry, stop, target] = drawing?.anchors ?? [];
+    const anchors = drawing?.anchors ?? [];
+    const [entry, stop, target] = anchors;
     if (!entry || !stop || !target) return null;
     if ([entry.price, stop.price, target.price].some((price) => !Number.isFinite(price) || price <= 0)) return null;
-    return { entry: entry.price, stopLoss: stop.price, takeProfit: target.price };
+    const extras = anchors.slice(3).map((a) => a.price).filter((price) => Number.isFinite(price) && price > 0);
+    return { entry: entry.price, stopLoss: stop.price, takeProfit: target.price, ...(extras.length ? { extraTakeProfits: extras } : {}) };
+}
+
+/** Panel state for extra TP levels: price + share of the original position (0–1). */
+interface ExtraTpState {
+    price: number;
+    fraction: number;
+    active: boolean;
+    moved: boolean;
 }
 
 function levelName(level: 'stopLoss' | 'takeProfit'): string {
@@ -246,6 +265,8 @@ export function registerTradeTicket(): () => void {
                             <input class="trade-input" data-field="sl-pct" type="number" min="0" step="any" inputmode="decimal" placeholder="SL %" aria-label="Stop loss percent">
                             <input class="trade-input" data-field="sl-price" type="number" min="0" step="any" inputmode="decimal" placeholder="SL price" aria-label="Stop loss price">
                         </div>
+                        <div data-role="extra-tp-rows"></div>
+                        <button class="trade-add-level" data-role="add-tp-level" type="button">+ Add level</button>
                         <div class="trade-estimate-row"><span>Risk / reward</span><span class="trade-rr" data-role="plan-rr">—</span></div>
                     </div>
                     <p class="trade-caption" data-role="plan-caption"></p>
@@ -282,6 +303,7 @@ export function registerTradeTicket(): () => void {
                             <div class="trade-estimate-row"><span>Unrealized P/L</span><strong class="trade-position-pnl" data-role="position-pnl"></strong></div>
                             <div class="trade-level-row"><span class="trade-level-label"><i class="trade-level-dot stop"></i>Stop loss <strong data-role="stop-price">—</strong></span><button class="trade-mini" data-role="stop-action" type="button">+ Add line</button></div>
                             <div class="trade-level-row"><span class="trade-level-label"><i class="trade-level-dot target"></i>Take profit <strong data-role="target-price">—</strong></span><button class="trade-mini" data-role="target-action" type="button">+ Add line</button></div>
+                            <div data-role="position-extra-tps"></div>
                             <span class="trade-caption" data-role="position-warning">Drag the TP and SL dots to adjust their prices; paper brackets update here.</span>
                             <button class="trade-button trade-button-danger" data-role="close-position" type="button">Close paper position</button>
                         </div>
@@ -373,6 +395,9 @@ export function registerTradeTicket(): () => void {
             const slOnInput = query<HTMLInputElement>('[data-field="sl-on"]');
             const slPctInput = query<HTMLInputElement>('[data-field="sl-pct"]');
             const slPriceInput = query<HTMLInputElement>('[data-field="sl-price"]');
+            const extraTpRowsEl = query<HTMLElement>('[data-role="extra-tp-rows"]');
+            const addTpLevelButton = query<HTMLButtonElement>('[data-role="add-tp-level"]');
+            const positionExtraTpsEl = queryAccount<HTMLElement>('[data-role="position-extra-tps"]');
             const planCaption = query<HTMLElement>('[data-role="plan-caption"]');
             const feedbackEl = query<HTMLElement>('[data-role="feedback"]');
             const placeButton = query<HTMLButtonElement>('[data-role="place-order"]');
@@ -404,6 +429,9 @@ export function registerTradeTicket(): () => void {
             // buttons; an open paper position always shows its real brackets as active.
             let previewStopActive = false;
             let previewTargetActive = false;
+            // Extra TP levels (TP2, TP3…). Each has its own price + share of the position.
+            let extraTps: ExtraTpState[] = [];
+            let extraTpRowEls: Array<{ on: HTMLInputElement; pct: HTMLInputElement; price: HTMLInputElement }> = [];
 
             const entryPrice = (): number | undefined => typeInput.value === 'market' ? lastBar?.close : readNumber(entryInput);
             const accountMark = (): number | undefined => account.position?.symbol === ctx.symbol ? lastBar?.close : undefined;
@@ -418,10 +446,13 @@ export function registerTradeTicket(): () => void {
                     return true;
                 }
             };
+            const extraTpTotalFraction = (): number => extraTps.reduce((sum, level) => sum + level.fraction, 0);
+            const extrasOver100 = (): boolean => previewTargetActive && extraTpTotalFraction() > 1 + 1e-9;
             const hasInvalidPreview = (levels: PositionPlanLevels | null): boolean => {
                 if (!levels || account.position) return false;
                 const buySell = side === 'buy' ? 'buy' : 'sell';
-                return (previewStopActive && levelInvalid(buySell, levels.entry, 'stopLoss', levels.stopLoss))
+                return extrasOver100()
+                    || (previewStopActive && levelInvalid(buySell, levels.entry, 'stopLoss', levels.stopLoss))
                     || (previewTargetActive && levelInvalid(buySell, levels.entry, 'takeProfit', levels.takeProfit));
             };
             const selectSide = (value: 'buy' | 'sell'): void => {
@@ -433,6 +464,76 @@ export function registerTradeTicket(): () => void {
 
             const persist = (): void => savePaperAccount(account, storage);
             const setFeedback = (message = ''): void => { feedbackEl.textContent = message; };
+
+            const rebuildExtraTpRows = (): void => {
+                extraTpRowsEl.replaceChildren();
+                extraTpRowEls = [];
+                const doc = body.ownerDocument;
+                extraTps.forEach((level, index) => {
+                    const row = doc.createElement('div');
+                    row.className = 'trade-exit-row';
+                    const name = `TP${index + 2}`;
+                    row.innerHTML = `<label class="trade-exit-check"><input type="checkbox" data-extra-on="${index}" aria-label="${name} on"> ${name}</label>`;
+                    const on = row.querySelector<HTMLInputElement>('[data-extra-on]')!;
+                    const pct = doc.createElement('input');
+                    pct.className = 'trade-input';
+                    pct.type = 'number'; pct.min = '0'; pct.step = 'any'; pct.inputMode = 'decimal';
+                    pct.placeholder = `${name} %`; pct.setAttribute('aria-label', `${name} percent of position`);
+                    const price = doc.createElement('input');
+                    price.className = 'trade-input';
+                    price.type = 'number'; price.min = '0'; price.step = 'any'; price.inputMode = 'decimal';
+                    price.placeholder = `${name} price`; price.setAttribute('aria-label', `${name} price`);
+                    const remove = doc.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'trade-tp-remove';
+                    remove.textContent = '✕';
+                    remove.title = `Remove ${name}`;
+                    remove.setAttribute('aria-label', `Remove ${name}`);
+                    row.append(pct, price, remove);
+                    extraTpRowsEl.append(row);
+                    extraTpRowEls.push({ on, pct, price });
+                    on.addEventListener('change', () => {
+                        if (account.position) { render(); return; }
+                        extraTps[index]!.active = on.checked;
+                        if (on.checked) previewTargetActive = true;
+                        setFeedback();
+                        syncPlanningDrawing(false);
+                        render();
+                    });
+                    pct.addEventListener('change', () => {
+                        if (account.position) return;
+                        const value = Number(pct.value);
+                        if (!Number.isFinite(value) || value < 0) return;
+                        extraTps[index]!.fraction = value / 100;
+                        extraTps[index]!.active = true;
+                        previewTargetActive = true;
+                        setFeedback();
+                        syncPlanningDrawing(false);
+                        render();
+                    });
+                    price.addEventListener('change', () => {
+                        if (account.position) return;
+                        const value = Number(price.value);
+                        if (!Number.isFinite(value) || value <= 0) return;
+                        extraTps[index]!.price = value;
+                        extraTps[index]!.active = true;
+                        extraTps[index]!.moved = true;
+                        previewTargetActive = true;
+                        setFeedback();
+                        syncPlanningDrawing(false);
+                        render();
+                    });
+                    remove.addEventListener('click', () => {
+                        extraTps.splice(index, 1);
+                        rebuildExtraTpRows();
+                        setFeedback();
+                        syncPlanningDrawing(false);
+                        render();
+                    });
+                });
+                addTpLevelButton.hidden = extraTps.length >= MAX_EXTRA_TP_LEVELS;
+                addTpLevelButton.disabled = Boolean(account.position);
+            };
 
             const renderHistory = (): void => {
                 historyEl.replaceChildren();
@@ -480,6 +581,30 @@ export function registerTradeTicket(): () => void {
                 const targetActive = hasPosition || previewTargetActive;
                 const invalidStop = Boolean(positionPlan && stopActive && levelInvalid(side, positionPlan.entry, 'stopLoss', positionPlan.stopLoss));
                 const invalidTarget = Boolean(positionPlan && targetActive && levelInvalid(side, positionPlan.entry, 'takeProfit', positionPlan.takeProfit));
+                // Keep extra TP panel rows in sync with the chart/position state.
+                if (hasPosition && account.position) {
+                    const posExtras = account.position.extraTakeProfits ?? [];
+                    if (extraTps.length !== posExtras.length) {
+                        extraTps = posExtras.map((l) => ({ price: l.price, fraction: l.fraction, active: !l.filled, moved: true }));
+                        rebuildExtraTpRows();
+                    }
+                }
+                extraTps.forEach((level, index) => {
+                    const els = extraTpRowEls[index];
+                    if (!els) return;
+                    const invalid = Boolean(positionPlan && level.active && levelInvalid(side, positionPlan.entry, 'takeProfit', level.price));
+                    const over = extrasOver100();
+                    els.on.checked = level.active || hasPosition;
+                    els.on.disabled = hasPosition;
+                    els.pct.disabled = hasPosition;
+                    els.price.disabled = hasPosition;
+                    els.pct.classList.toggle('bad', invalid || over);
+                    els.price.classList.toggle('bad', invalid || over);
+                    if (document.activeElement !== els.pct) els.pct.value = String(Math.round(level.fraction * 10000) / 100);
+                    if (document.activeElement !== els.price) els.price.value = String(level.price);
+                });
+                addTpLevelButton.hidden = extraTps.length >= MAX_EXTRA_TP_LEVELS;
+                addTpLevelButton.disabled = hasPosition;
                 const syncExitInputs = (
                     checkbox: HTMLInputElement,
                     pctInput: HTMLInputElement,
@@ -520,14 +645,32 @@ export function registerTradeTicket(): () => void {
                 if (position) {
                     const isCurrent = position.symbol === symbol;
                     const mark = isCurrent && currentPrice !== undefined ? currentPrice : position.markPrice;
-                    unrealized = (position.side === 'long' ? 1 : -1) * (mark - position.entryPrice) * position.quantity;
+                    const remainingQty = paperRemainingQuantity(position);
+                    unrealized = (position.side === 'long' ? 1 : -1) * (mark - position.entryPrice) * remainingQty;
                     positionTitle.textContent = `${position.side === 'long' ? 'Long' : 'Short'} position`;
                     positionSideEl.textContent = position.symbol;
-                    positionDetailsEl.textContent = `${formatNumber(position.quantity)} · ${formatNumber(position.entryPrice)} / ${formatNumber(mark)}`;
+                    positionDetailsEl.textContent = remainingQty < position.quantity - 1e-12
+                        ? `${formatNumber(remainingQty)} of ${formatNumber(position.quantity)} · ${formatNumber(position.entryPrice)} / ${formatNumber(mark)}`
+                        : `${formatNumber(position.quantity)} · ${formatNumber(position.entryPrice)} / ${formatNumber(mark)}`;
                     positionPnlEl.textContent = `${unrealized >= 0 ? '+' : ''}${formatMoney(unrealized)}`;
                     positionPnlEl.dataset.negative = String(unrealized < 0);
                     stopPriceEl.textContent = position.stopLoss === undefined ? 'Not set' : formatNumber(position.stopLoss);
                     targetPriceEl.textContent = position.takeProfit === undefined ? 'Not set' : formatNumber(position.takeProfit);
+                    positionExtraTpsEl.replaceChildren();
+                    (position.extraTakeProfits ?? []).forEach((level, index) => {
+                        const row = body.ownerDocument.createElement('div');
+                        row.className = 'trade-level-row';
+                        const label = body.ownerDocument.createElement('span');
+                        label.className = 'trade-level-label';
+                        const dot = body.ownerDocument.createElement('i');
+                        dot.className = 'trade-level-dot target';
+                        const text = body.ownerDocument.createElement('span');
+                        const pct = Math.round(level.fraction * 10000) / 100;
+                        text.innerHTML = `TP${index + 2} <strong>${formatNumber(level.price)}</strong> · ${pct}%${level.filled ? ' · filled ✓' : ''}`;
+                        label.append(dot, text);
+                        row.append(label);
+                        positionExtraTpsEl.append(row);
+                    });
                     stopAction.textContent = 'Reset';
                     targetAction.textContent = 'Reset';
                     stopAction.disabled = !isCurrent;
@@ -592,6 +735,19 @@ export function registerTradeTicket(): () => void {
                 const planSide = planPosition ? (planPosition.side === 'short' ? 'sell' : 'buy') : side;
                 const stopInvalid = !planPosition && stopActive && levelInvalid(planSide, levels.entry, 'stopLoss', levels.stopLoss);
                 const targetInvalid = !planPosition && targetActive && levelInvalid(planSide, levels.entry, 'takeProfit', levels.takeProfit);
+                // Extra TP levels: prices from the panel state (or the open position).
+                const posExtras = planPosition?.extraTakeProfits ?? [];
+                const extraPrices = planPosition
+                    ? posExtras.map((l) => l.price)
+                    : extraTps.map((l) => l.price);
+                const extraMeta = extraPrices.map((price, i) => {
+                    const state = planPosition ? posExtras[i] : extraTps[i];
+                    const fraction = state?.fraction;
+                    const active = planPosition ? true : (state?.active ?? false);
+                    const moved = planPosition ? true : (state?.moved ?? false);
+                    const invalid = !planPosition && active && levelInvalid(planSide, levels.entry, 'takeProfit', price);
+                    return { moved, active, invalid, ...(fraction !== undefined ? { fraction } : {}) };
+                });
                 const notional = planPosition
                     ? planPosition.quantity * levels.entry
                     : readNumber(tradeValueInput) ?? Math.min(account.startingBalance, 100);
@@ -604,6 +760,7 @@ export function registerTradeTicket(): () => void {
                     { time: span[0], price: levels.entry },
                     { time: span[1], price: levels.stopLoss },
                     { time: span[2], price: levels.takeProfit },
+                    ...extraPrices.map((price) => ({ time: span[2], price })),
                 ];
                 const props = {
                     accountBalance: account.startingBalance,
@@ -622,6 +779,7 @@ export function registerTradeTicket(): () => void {
                     ticketPlanTargetActive: targetActive,
                     ticketPlanStopInvalid: stopInvalid,
                     ticketPlanTargetInvalid: targetInvalid,
+                    ...(extraMeta.length ? { ticketPlanExtraTargets: extraMeta } : {}),
                     ticketPlanOrderTypeLabel: typeInput.value === 'limit' ? 'Limit' : 'Market',
                     priceLinePrice: lastBar?.close ?? levels.entry,
                     plannedQuantity: quantity,
@@ -684,7 +842,14 @@ export function registerTradeTicket(): () => void {
                         entry: position.entryPrice,
                         stopLoss: position.stopLoss ?? defaultLevelAt(position.side, position.entryPrice, 'stopLoss'),
                         takeProfit: position.takeProfit ?? defaultLevelAt(position.side, position.entryPrice, 'takeProfit'),
+                        ...(position.extraTakeProfits?.length ? { extraTakeProfits: position.extraTakeProfits.map((l) => l.price) } : {}),
                     };
+                    const extrasMatch = extraTps.length === (position.extraTakeProfits?.length ?? 0)
+                        && extraTps.every((l, i) => l.price === position.extraTakeProfits![i]!.price && l.fraction === position.extraTakeProfits![i]!.fraction);
+                    if (!extrasMatch) {
+                        extraTps = (position.extraTakeProfits ?? []).map((l) => ({ price: l.price, fraction: l.fraction, active: true, moved: true }));
+                        rebuildExtraTpRows();
+                    }
                     if (position.stopLoss === undefined || position.takeProfit === undefined) {
                         account = setPaperBrackets(account, symbol, { stopLoss: levels.stopLoss, takeProfit: levels.takeProfit });
                         persist();
@@ -696,9 +861,20 @@ export function registerTradeTicket(): () => void {
                         stopLoss: defaultLevelAt(direction, reference, 'stopLoss'),
                         takeProfit: defaultLevelAt(direction, reference, 'takeProfit'),
                     };
+                    // Untouched extra levels keep their distance from entry as price moves;
+                    // dragged/panel-set levels follow the market by the same delta.
+                    if (extraTps.length) {
+                        const baseEntry = stored?.entry ?? reference;
+                        levels.extraTakeProfits = extraTps.map((l) => l.price + (reference - baseEntry));
+                        extraTps = extraTps.map((l, i) => ({ ...l, price: levels.extraTakeProfits![i]! }));
+                    }
                 } else {
                     const delta = reference - stored.entry;
                     levels = { entry: reference, stopLoss: stored.stopLoss + delta, takeProfit: stored.takeProfit + delta };
+                    if (stored.extraTakeProfits?.length) {
+                        levels.extraTakeProfits = stored.extraTakeProfits.map((p) => p + delta);
+                        extraTps = extraTps.map((l, i) => ({ ...l, price: levels.extraTakeProfits![i] ?? l.price }));
+                    }
                     try {
                         validatePaperBracketLevels(side, levels.entry, levels.stopLoss, levels.takeProfit);
                     } catch {
@@ -713,7 +889,7 @@ export function registerTradeTicket(): () => void {
                         };
                     }
                 }
-                const times = drawing?.anchors.length === 3
+                const times = drawing && drawing.anchors.length >= 3
                     ? [drawing.anchors[0]!.time, drawing.anchors[1]!.time, drawing.anchors[2]!.time] as [number, number, number]
                     : knownPlanTimes ?? planTimes();
                 // Side/type resets re-derive default distances, but keep ticked TP/SL ticked.
@@ -731,6 +907,7 @@ export function registerTradeTicket(): () => void {
                     entry: reference,
                     stopLoss: current?.stopLoss ?? defaultLevelAt(direction, reference, 'stopLoss'),
                     takeProfit: current?.takeProfit ?? defaultLevelAt(direction, reference, 'takeProfit'),
+                    ...(current?.extraTakeProfits?.length ? { extraTakeProfits: current.extraTakeProfits } : {}),
                 };
                 levels[level] = defaultLevelAt(direction, reference, level);
                 if (position) {
@@ -764,15 +941,30 @@ export function registerTradeTicket(): () => void {
                 const sideForPlan = levels.takeProfit > levels.entry ? 'buy' : 'sell';
                 const draggedStopActive = planProps(drawing).ticketPlanStopActive === true || planProps(drawing).ticketPlanStopMoved === true;
                 const draggedTargetActive = planProps(drawing).ticketPlanTargetActive === true || planProps(drawing).ticketPlanTargetMoved === true;
+                // Read back extra TP drags (price + active/moved from the drawing props).
+                const meta = Array.isArray(planProps(drawing).ticketPlanExtraTargets) ? planProps(drawing).ticketPlanExtraTargets as Array<Record<string, unknown>> : [];
+                const draggedExtras: ExtraTpState[] = (levels.extraTakeProfits ?? []).map((price, i) => {
+                    const m = meta[i] ?? {};
+                    const previous = extraTps[i];
+                    return {
+                        price,
+                        fraction: previous?.fraction ?? (typeof m.fraction === 'number' ? m.fraction : 0.5),
+                        active: m.active === true || m.moved === true || (previous?.active ?? false),
+                        moved: m.moved === true || (previous?.moved ?? false),
+                    };
+                });
                 try {
                     validatePaperBracketLevels(position ? (position.side === 'long' ? 'buy' : 'sell') : sideForPlan, levels.entry, levels.stopLoss, levels.takeProfit);
                     if (position) {
-                        account = setPaperBrackets(account, position.symbol, { stopLoss: levels.stopLoss, takeProfit: levels.takeProfit });
+                        const extrasPatch: PaperTakeProfitLevel[] = draggedExtras.map((l) => ({ price: l.price, fraction: l.fraction }));
+                        account = setPaperBrackets(account, position.symbol, { stopLoss: levels.stopLoss, takeProfit: levels.takeProfit, ...(extrasPatch.length ? { extraTakeProfits: extrasPatch } : {}) });
                         persist();
+                        extraTps = draggedExtras.map((l) => ({ ...l, active: true, moved: true }));
                     } else {
                         selectSide(sideForPlan);
                         previewStopActive = draggedStopActive;
                         previewTargetActive = draggedTargetActive;
+                        extraTps = draggedExtras;
                     }
                     const times = knownPlanTimes ?? planTimes();
                     writePositionPlan(levels, times);
@@ -783,6 +975,7 @@ export function registerTradeTicket(): () => void {
                         // submission until the user fixes it or removes it with minus.
                         previewStopActive = draggedStopActive;
                         previewTargetActive = draggedTargetActive;
+                        extraTps = draggedExtras;
                         const times = knownPlanTimes ?? planTimes();
                         writePositionPlan(levels, times);
                         setFeedback(error instanceof Error ? error.message : 'That chart level is not valid.');
@@ -791,7 +984,7 @@ export function registerTradeTicket(): () => void {
                     }
                     setFeedback(error instanceof Error ? error.message : 'That chart level is not valid.');
                     const restored = position
-                        ? { entry: position.entryPrice, stopLoss: position.stopLoss ?? defaultLevelAt(position.side, position.entryPrice, 'stopLoss'), takeProfit: position.takeProfit ?? defaultLevelAt(position.side, position.entryPrice, 'takeProfit') }
+                        ? { entry: position.entryPrice, stopLoss: position.stopLoss ?? defaultLevelAt(position.side, position.entryPrice, 'stopLoss'), takeProfit: position.takeProfit ?? defaultLevelAt(position.side, position.entryPrice, 'takeProfit'), ...(position.extraTakeProfits?.length ? { extraTakeProfits: position.extraTakeProfits.map((l) => l.price) } : {}) }
                         : knownPlanLevels ?? {
                             entry: reference,
                             stopLoss: defaultLevelAt(side === 'buy' ? 'long' : 'short', reference, 'stopLoss'),
@@ -855,6 +1048,7 @@ export function registerTradeTicket(): () => void {
                     entry: reference,
                     stopLoss: current?.stopLoss ?? defaultLevelAt(side === 'buy' ? 'long' : 'short', reference, 'stopLoss'),
                     takeProfit: current?.takeProfit ?? defaultLevelAt(side === 'buy' ? 'long' : 'short', reference, 'takeProfit'),
+                    ...(current?.extraTakeProfits?.length ? { extraTakeProfits: current.extraTakeProfits } : {}),
                 };
                 levels[level] = price;
                 if (level === 'stopLoss') previewStopActive = true;
@@ -863,6 +1057,24 @@ export function registerTradeTicket(): () => void {
                 setFeedback();
                 render();
             };
+            addTpLevelButton.addEventListener('click', () => {
+                if (account.position || extraTps.length >= MAX_EXTRA_TP_LEVELS) return;
+                const current = positionPlanLevels(findPlan()) ?? knownPlanLevels;
+                const reference = entryPrice() ?? lastBar?.close ?? current?.entry;
+                if (reference === undefined) return;
+                const direction = side === 'buy' ? 1 : -1;
+                const index = extraTps.length;
+                const lastPrice = index === 0 ? (current?.takeProfit ?? reference * (1 + direction * DEFAULT_PLAN_LEVEL_FRACTION)) : extraTps[index - 1]!.price;
+                const step = Math.abs(lastPrice - reference) || reference * DEFAULT_PLAN_LEVEL_FRACTION;
+                const price = Math.max(Number.MIN_VALUE, lastPrice + direction * step);
+                const fraction = EXTRA_TP_DEFAULT_FRACTIONS[index] ?? 0.1;
+                extraTps.push({ price, fraction, active: true, moved: false });
+                previewTargetActive = true;
+                rebuildExtraTpRows();
+                setFeedback();
+                syncPlanningDrawing(false);
+                render();
+            });
             const bindExitControls = (
                 level: 'stopLoss' | 'takeProfit',
                 checkbox: HTMLInputElement,
@@ -934,6 +1146,9 @@ export function registerTradeTicket(): () => void {
                     }
                     const stopLoss = previewStopActive ? levels?.stopLoss : undefined;
                     const takeProfit = previewTargetActive ? levels?.takeProfit : undefined;
+                    const extraTakeProfits: PaperTakeProfitLevel[] = previewTargetActive
+                        ? extraTps.filter((l) => l.active).map((l) => ({ price: l.price, fraction: l.fraction }))
+                        : [];
                     account = placePaperOrder(account, {
                         symbol: ctx.symbol,
                         side,
@@ -941,6 +1156,7 @@ export function registerTradeTicket(): () => void {
                         quantity,
                         ...(stopLoss === undefined ? {} : { stopLoss }),
                         ...(takeProfit === undefined ? {} : { takeProfit }),
+                        ...(extraTakeProfits.length ? { extraTakeProfits } : {}),
                         ...(typeInput.value === 'limit' ? { price } : {}),
                         ...(lastBar ? { bar: lastBar } : {}),
                     });
@@ -1043,6 +1259,8 @@ export function registerTradeTicket(): () => void {
                         knownPlanTimes = null;
                         previewStopActive = false;
                         previewTargetActive = false;
+                        extraTps = [];
+                        rebuildExtraTpRows();
                         for (const drawing of chart.drawings.all()) {
                             if (isPositionPlan(drawing)) chart.drawings.show(drawing.id, drawing.text?.value === positionPlanLabel(event.symbol));
                             else if (isPaperTradeLine(drawing)) {
@@ -1067,6 +1285,8 @@ export function registerTradeTicket(): () => void {
                             } else {
                                 previewStopActive = false;
                                 previewTargetActive = false;
+                                extraTps = [];
+                                rebuildExtraTpRows();
                                 syncPlanningDrawing(true);
                                 setFeedback();
                             }
@@ -1077,6 +1297,32 @@ export function registerTradeTicket(): () => void {
                             else {
                                 if (level === 'stopLoss') previewStopActive = false;
                                 else previewTargetActive = false;
+                                syncPlanningDrawing(false);
+                                setFeedback();
+                                render();
+                            }
+                        } else if (/^ticket-target\d+-remove$/.test(part)) {
+                            const levelIndex = Number(part.match(/^ticket-target(\d+)-remove$/)![1]) - 2;
+                            if (levelIndex >= 0 && levelIndex < extraTps.length) {
+                                if (account.position) {
+                                    const remaining = (account.position.extraTakeProfits ?? []).filter((_, i) => i !== levelIndex);
+                                    account = setPaperBrackets(account, ctx.symbol, { extraTakeProfits: remaining });
+                                    persist();
+                                    extraTps = remaining.map((l) => ({ price: l.price, fraction: l.fraction, active: true, moved: true }));
+                                    rebuildExtraTpRows();
+                                } else {
+                                    extraTps.splice(levelIndex, 1);
+                                    rebuildExtraTpRows();
+                                }
+                                syncPlanningDrawing(false);
+                                setFeedback();
+                                render();
+                            }
+                        } else if (/^ticket-target\d+-open$/.test(part)) {
+                            const levelIndex = Number(part.match(/^ticket-target(\d+)-open$/)![1]) - 2;
+                            if (!account.position && levelIndex >= 0 && levelIndex < extraTps.length) {
+                                extraTps[levelIndex]!.active = true;
+                                previewTargetActive = true;
                                 syncPlanningDrawing(false);
                                 setFeedback();
                                 render();
@@ -1109,7 +1355,7 @@ export function registerTradeTicket(): () => void {
                         const drawing = findPlan(ctx.symbol);
                         planDrawingId = drawing?.id ?? null;
                         knownPlanLevels = positionPlanLevels(drawing);
-                        knownPlanTimes = drawing?.anchors.length === 3
+                        knownPlanTimes = drawing && drawing.anchors.length >= 3
                             ? [drawing.anchors[0]!.time, drawing.anchors[1]!.time, drawing.anchors[2]!.time]
                             : null;
                         if (drawing) commitPositionPlan(drawing.id);

@@ -14,8 +14,18 @@ export interface PaperPosition {
     markPrice: number;
     stopLoss?: number;
     takeProfit?: number;
+    /** Additional take-profit levels, nearest first; each covers `fraction` of the ORIGINAL quantity. */
+    extraTakeProfits?: PaperTakeProfitLevel[];
     openedAt: number;
     openedBarTime: number;
+}
+
+/** One extra take-profit level beyond the main TP. `fraction` is the share of the original
+ *  position this level closes; `filled` marks levels already hit by price. */
+export interface PaperTakeProfitLevel {
+    price: number;
+    fraction: number;
+    filled?: boolean;
 }
 
 export interface PendingPaperOrder {
@@ -25,6 +35,7 @@ export interface PendingPaperOrder {
     limitPrice: number;
     stopLoss?: number;
     takeProfit?: number;
+    extraTakeProfits?: PaperTakeProfitLevel[];
     placedAt: number;
     placedBarTime?: number;
 }
@@ -59,6 +70,8 @@ export interface PaperOrderInput {
     price?: number;
     stopLoss?: number;
     takeProfit?: number;
+    /** Extra TP levels beyond the main one (each with its own price and position fraction). */
+    extraTakeProfits?: PaperTakeProfitLevel[];
     bar?: OHLCV;
     placedAt?: number;
 }
@@ -83,7 +96,7 @@ function positionSign(position: PaperPosition): 1 | -1 {
     return position.side === 'long' ? 1 : -1;
 }
 
-export function validatePaperBracketLevels(side: Side, entry: number, stopLoss?: number, takeProfit?: number): void {
+export function validatePaperBracketLevels(side: Side, entry: number, stopLoss?: number, takeProfit?: number, extraTakeProfits?: ReadonlyArray<PaperTakeProfitLevel>): void {
     if (stopLoss !== undefined && !positive(stopLoss)) throw new Error('Stop loss must be a positive price.');
     if (takeProfit !== undefined && !positive(takeProfit)) throw new Error('Take profit must be a positive price.');
     if (stopLoss !== undefined && (side === 'buy' ? stopLoss >= entry : stopLoss <= entry)) {
@@ -92,6 +105,34 @@ export function validatePaperBracketLevels(side: Side, entry: number, stopLoss?:
     if (takeProfit !== undefined && (side === 'buy' ? takeProfit <= entry : takeProfit >= entry)) {
         throw new Error(side === 'buy' ? 'A Buy take profit must be above entry.' : 'A Sell take profit must be below entry.');
     }
+    if (extraTakeProfits !== undefined) {
+        for (const level of extraTakeProfits) {
+            if (!positive(level.price)) throw new Error('Take profit must be a positive price.');
+            if (!Number.isFinite(level.fraction) || level.fraction <= 0 || level.fraction > 1) throw new Error('Each take profit level needs a share between 1% and 100%.');
+            if (side === 'buy' ? level.price <= entry : level.price >= entry) {
+                throw new Error(side === 'buy' ? 'A Buy take profit must be above entry.' : 'A Sell take profit must be below entry.');
+            }
+        }
+        const total = extraTakeProfits.reduce((sum, level) => sum + level.fraction, 0);
+        if (takeProfit !== undefined && total > 1 + 1e-9) {
+            throw new Error('Take profit levels cannot add up to more than 100% of the position.');
+        }
+    }
+}
+
+/** Original quantity still open after filled TP levels: filled levels close their share of
+ *  the original position, and the SL covers whatever remains. */
+export function paperRemainingQuantity(position: PaperPosition): number {
+    const filled = (position.extraTakeProfits ?? [])
+        .filter((level) => level.filled)
+        .reduce((sum, level) => sum + level.fraction, 0);
+    return Math.max(0, position.quantity * (1 - Math.min(1, filled)));
+}
+
+/** Normalize extra TP levels for storage: drop filled flags and copy each level. */
+function cleanExtraTakeProfits(levels?: ReadonlyArray<PaperTakeProfitLevel>): PaperTakeProfitLevel[] | undefined {
+    if (!levels || levels.length === 0) return undefined;
+    return levels.map((level) => ({ price: level.price, fraction: level.fraction }));
 }
 
 export function paperEquity(account: PaperAccount, markPrice?: number): number {
@@ -121,7 +162,7 @@ function assertAffordable(account: PaperAccount, quantity: number, price: number
 
 function fillEntry(
     account: PaperAccount,
-    order: Pick<PendingPaperOrder, 'symbol' | 'side' | 'quantity' | 'stopLoss' | 'takeProfit'>,
+    order: Pick<PendingPaperOrder, 'symbol' | 'side' | 'quantity' | 'stopLoss' | 'takeProfit' | 'extraTakeProfits'>,
     price: number,
     barTime: number,
     openedAt: number,
@@ -129,7 +170,7 @@ function fillEntry(
     // A pending limit has already reserved its notional. Release that reservation before
     // checking the fill, or the order would appear to have no remaining buying power.
     const availableAccount = account.pending ? { ...account, pending: null } : account;
-    validatePaperBracketLevels(order.side, price, order.stopLoss, order.takeProfit);
+    validatePaperBracketLevels(order.side, price, order.stopLoss, order.takeProfit, order.extraTakeProfits);
     assertAffordable(availableAccount, order.quantity, price, price);
     const cash = account.cash + (order.side === 'buy' ? -1 : 1) * order.quantity * price;
     return {
@@ -144,6 +185,7 @@ function fillEntry(
             markPrice: price,
             ...(order.stopLoss === undefined ? {} : { stopLoss: order.stopLoss }),
             ...(order.takeProfit === undefined ? {} : { takeProfit: order.takeProfit }),
+            ...(cleanExtraTakeProfits(order.extraTakeProfits) === undefined ? {} : { extraTakeProfits: cleanExtraTakeProfits(order.extraTakeProfits) }),
             openedAt,
             openedBarTime: barTime,
         },
@@ -159,18 +201,19 @@ export function placePaperOrder(account: PaperAccount, input: PaperOrderInput): 
     if (input.type === 'market') {
         const bar = input.bar;
         if (!bar || !positive(bar.close)) throw new Error('Waiting for a valid chart candle close.');
-        validatePaperBracketLevels(input.side, bar.close, input.stopLoss, input.takeProfit);
+        validatePaperBracketLevels(input.side, bar.close, input.stopLoss, input.takeProfit, input.extraTakeProfits);
         return fillEntry(account, {
             symbol: input.symbol,
             side: input.side,
             quantity: input.quantity,
             ...(input.stopLoss === undefined ? {} : { stopLoss: input.stopLoss }),
             ...(input.takeProfit === undefined ? {} : { takeProfit: input.takeProfit }),
+            ...(cleanExtraTakeProfits(input.extraTakeProfits) === undefined ? {} : { extraTakeProfits: cleanExtraTakeProfits(input.extraTakeProfits) }),
         }, bar.close, bar.time, input.placedAt ?? Date.now());
     }
 
     if (!positive(input.price)) throw new Error('Limit price must be greater than zero.');
-    validatePaperBracketLevels(input.side, input.price, input.stopLoss, input.takeProfit);
+    validatePaperBracketLevels(input.side, input.price, input.stopLoss, input.takeProfit, input.extraTakeProfits);
     assertAffordable(account, input.quantity, input.price, input.bar?.close);
 
     const order: PendingPaperOrder = {
@@ -180,6 +223,7 @@ export function placePaperOrder(account: PaperAccount, input: PaperOrderInput): 
         limitPrice: input.price,
         ...(input.stopLoss === undefined ? {} : { stopLoss: input.stopLoss }),
         ...(input.takeProfit === undefined ? {} : { takeProfit: input.takeProfit }),
+        ...(cleanExtraTakeProfits(input.extraTakeProfits) === undefined ? {} : { extraTakeProfits: cleanExtraTakeProfits(input.extraTakeProfits) }),
         placedAt: input.placedAt ?? Date.now(),
         ...(input.bar ? { placedBarTime: input.bar.time } : {}),
     };
@@ -202,12 +246,14 @@ function closePosition(
     const position = account.position;
     if (!position) return account;
     const sign = positionSign(position);
-    const realizedPnl = sign * (exitPrice - position.entryPrice) * position.quantity;
-    const cash = account.cash + sign * position.quantity * exitPrice;
+    // A stop/manual close after partial TP fills only settles the quantity still open.
+    const remaining = paperRemainingQuantity(position);
+    const realizedPnl = sign * (exitPrice - position.entryPrice) * remaining;
+    const cash = account.cash + sign * remaining * exitPrice;
     const trade: ClosedPaperTrade = {
         symbol: position.symbol,
         side: position.side,
-        quantity: position.quantity,
+        quantity: remaining,
         entryPrice: position.entryPrice,
         exitPrice,
         realizedPnl,
@@ -229,7 +275,7 @@ export function closePaperPosition(account: PaperAccount, symbol: string, price:
 export function setPaperBrackets(
     account: PaperAccount,
     symbol: string,
-    patch: { stopLoss?: number | null; takeProfit?: number | null },
+    patch: { stopLoss?: number | null; takeProfit?: number | null; extraTakeProfits?: PaperTakeProfitLevel[] | null },
 ): PaperAccount {
     const position = account.position;
     if (!position) throw new Error('There is no open paper position.');
@@ -249,6 +295,19 @@ export function setPaperBrackets(
             next.takeProfit = patch.takeProfit;
         } else {
             delete next.takeProfit;
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'extraTakeProfits')) {
+        if (patch.extraTakeProfits == null) {
+            delete next.extraTakeProfits;
+        } else {
+            const cleaned = cleanExtraTakeProfits(patch.extraTakeProfits);
+            // Keep already-filled levels filled (they are history, not pending levels).
+            const previous = new Map((position.extraTakeProfits ?? []).filter((l) => l.filled).map((l) => [l.price, l]));
+            const merged = (cleaned ?? []).map((level) => previous.has(level.price) ? { ...level, filled: true } : level);
+            validatePaperBracketLevels(position.side === 'long' ? 'buy' : 'sell', position.entryPrice, undefined, next.takeProfit, merged);
+            if (merged.length === 0) delete next.extraTakeProfits;
+            else next.extraTakeProfits = merged;
         }
     }
     return { ...account, position: next };
@@ -291,21 +350,64 @@ export function updatePaperAccountOnBar(account: PaperAccount, symbol: string, b
     const stopHit = position.stopLoss !== undefined && (long
         ? (entryCandle ? bar.close <= position.stopLoss : bar.low <= position.stopLoss)
         : (entryCandle ? bar.close >= position.stopLoss : bar.high >= position.stopLoss));
-    const targetHit = position.takeProfit !== undefined && (long
-        ? (entryCandle ? bar.close >= position.takeProfit : bar.high >= position.takeProfit)
-        : (entryCandle ? bar.close <= position.takeProfit : bar.low <= position.takeProfit));
 
     if (stopHit) {
         const stop = position.stopLoss!;
         const gappedThrough = long ? bar.open < stop : bar.open > stop;
         return closePosition(marked, entryCandle ? bar.close : gappedThrough ? bar.open : stop, Date.now(), 'stop loss');
     }
-    if (targetHit) {
-        const target = position.takeProfit!;
-        const gappedFavorably = long ? bar.open > target : bar.open < target;
-        return closePosition(marked, entryCandle ? bar.close : gappedFavorably ? bar.open : target, Date.now(), 'take profit');
+
+    // Take-profit levels, nearest first (main TP, then extras in stored order). A level hit
+    // closes only its own share; the position (and its SL) shrinks to what remains. On the
+    // entry candle only the close counts, so a level fills at the close, not its own price.
+    const levels: Array<{ price: number; fraction: number; extraIndex?: number }> = [];
+    if (position.takeProfit !== undefined) levels.push({ price: position.takeProfit, fraction: 1 });
+    (position.extraTakeProfits ?? []).forEach((level, extraIndex) => {
+        if (!level.filled) levels.push({ price: level.price, fraction: level.fraction, extraIndex });
+    });
+    let working = marked;
+    for (const level of levels) {
+        const current = working.position;
+        if (!current) break;
+        const hit = long
+            ? (entryCandle ? bar.close >= level.price : bar.high >= level.price)
+            : (entryCandle ? bar.close <= level.price : bar.low <= level.price);
+        if (!hit) continue;
+        const gappedFavorably = long ? bar.open > level.price : bar.open < level.price;
+        const exitPrice = entryCandle ? bar.close : gappedFavorably ? bar.open : level.price;
+        if (level.extraIndex === undefined) {
+            // Main TP closes everything still open (its share is whatever remains).
+            return closePosition(working, exitPrice, Date.now(), 'take profit');
+        }
+        const sign = positionSign(current);
+        const closeQty = current.quantity * level.fraction;
+        const pnl = sign * (exitPrice - current.entryPrice) * closeQty;
+        const cash = working.cash + sign * closeQty * exitPrice;
+        const trade: ClosedPaperTrade = {
+            symbol: current.symbol,
+            side: current.side,
+            quantity: closeQty,
+            entryPrice: current.entryPrice,
+            exitPrice,
+            realizedPnl: pnl,
+            openedAt: current.openedAt,
+            closedAt: Date.now(),
+            reason: 'take profit',
+        };
+        const extras = (current.extraTakeProfits ?? []).map((l, i) => i === level.extraIndex ? { ...l, filled: true } : l);
+        working = {
+            ...working,
+            cash,
+            realizedPnl: working.realizedPnl + pnl,
+            position: { ...current, extraTakeProfits: extras },
+            history: [trade, ...working.history].slice(0, 100),
+        };
+        if (paperRemainingQuantity(working.position!) <= 0) {
+            // Every share is taken: the position is flat.
+            return { ...working, position: null };
+        }
     }
-    return marked;
+    return working;
 }
 
 function isAccount(value: unknown): value is PaperAccount {

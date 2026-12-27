@@ -8,6 +8,7 @@ import {
     paperBuyingPower,
     paperEquity,
     paperQuantityForNotional,
+    paperRemainingQuantity,
     placePaperOrder,
     setPaperBrackets,
     savePaperAccount,
@@ -149,5 +150,59 @@ describe('local paper account', () => {
         expect(stopped.position).toBeNull();
         expect(stopped.history[0]).toMatchObject({ reason: 'stop loss', exitPrice: 94, realizedPnl: -6 });
         expect(setPaperBrackets(opened, 'BTCUSDT', { stopLoss: null }).position?.stopLoss).toBeUndefined();
+    });
+
+    it('fills extra take-profit levels partially and shrinks the SL remainder', () => {
+        const opened = placePaperOrder(createPaperAccount(), {
+            symbol: 'BTCUSDT', side: 'buy', type: 'market', quantity: 2,
+            stopLoss: 90, takeProfit: 110,
+            extraTakeProfits: [{ price: 105, fraction: 0.5 }, { price: 115, fraction: 0.2 }],
+            bar: bar(1, 100, 101, 99, 100), placedAt: 10,
+        });
+        expect(opened.position?.extraTakeProfits).toEqual([{ price: 105, fraction: 0.5 }, { price: 115, fraction: 0.2 }]);
+        expect(paperRemainingQuantity(opened.position!)).toBe(2);
+
+        // TP2 (105, 50%) fills: 1 unit closes at +5, 1 unit remains for SL/main TP.
+        const afterTp2 = updatePaperAccountOnBar(opened, 'BTCUSDT', bar(2, 100, 106, 99, 104));
+        expect(afterTp2.position).not.toBeNull();
+        expect(afterTp2.position?.extraTakeProfits?.[0]?.filled).toBe(true);
+        expect(paperRemainingQuantity(afterTp2.position!)).toBeCloseTo(1);
+        expect(afterTp2.realizedPnl).toBe(5);
+        expect(afterTp2.history[0]).toMatchObject({ reason: 'take profit', quantity: 1, exitPrice: 105, realizedPnl: 5 });
+
+        // SL now covers only the remaining unit: -10 on 1 unit, plus the banked +5.
+        const stopped = updatePaperAccountOnBar(afterTp2, 'BTCUSDT', bar(3, 95, 96, 89, 94));
+        expect(stopped.position).toBeNull();
+        expect(stopped.realizedPnl).toBeCloseTo(-5);
+        expect(stopped.history[0]).toMatchObject({ reason: 'stop loss', quantity: 1, exitPrice: 90, realizedPnl: -10 });
+    });
+
+    it('rejects extra take-profit levels totalling more than 100%', () => {
+        expect(() => placePaperOrder(createPaperAccount(), {
+            symbol: 'BTCUSDT', side: 'buy', type: 'market', quantity: 1, takeProfit: 110,
+            extraTakeProfits: [{ price: 115, fraction: 0.6 }, { price: 120, fraction: 0.5 }],
+            bar: bar(1, 100, 101, 99, 100),
+        })).toThrow(/more than 100%/i);
+        expect(() => placePaperOrder(createPaperAccount(), {
+            symbol: 'BTCUSDT', side: 'buy', type: 'market', quantity: 1,
+            extraTakeProfits: [{ price: 95, fraction: 0.5 }],
+            bar: bar(1, 100, 101, 99, 100),
+        })).toThrow(/take profit must be above entry/i);
+    });
+
+    it('closes the remainder at the main TP after an extra level fills', () => {
+        const opened = placePaperOrder(createPaperAccount(), {
+            symbol: 'BTCUSDT', side: 'sell', type: 'market', quantity: 1,
+            stopLoss: 110, takeProfit: 90,
+            extraTakeProfits: [{ price: 95, fraction: 0.5 }],
+            bar: bar(1, 100, 101, 99, 100), placedAt: 10,
+        });
+        const afterExtra = updatePaperAccountOnBar(opened, 'BTCUSDT', bar(2, 100, 101, 94, 96));
+        expect(afterExtra.position).not.toBeNull();
+        expect(afterExtra.realizedPnl).toBeCloseTo(2.5);
+        const done = updatePaperAccountOnBar(afterExtra, 'BTCUSDT', bar(3, 95, 96, 89, 91));
+        expect(done.position).toBeNull();
+        expect(done.history[0]).toMatchObject({ reason: 'take profit', quantity: 0.5, exitPrice: 90, realizedPnl: 5 });
+        expect(done.realizedPnl).toBeCloseTo(7.5);
     });
 });
