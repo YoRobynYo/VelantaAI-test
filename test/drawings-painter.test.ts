@@ -199,8 +199,12 @@ describe('DrawingPainter position tool handles', () => {
         expect([stop.text, target.text]).toEqual(['SL', 'TP']);
         expect(stop.fill).toBe('#ff0000');
         expect(target.fill).toBe('#00ff00');
-        expect(stop.x - 18).toBe(market.x - 37);
-        expect(target.x - 18).toBe(market.x - 37);
+        expect(stop.x - 15.5).toBe(market.x - 37);
+        expect(target.x - 15.5).toBe(market.x - 37);
+        expect(stop.y - market.y).toBe(20);
+        expect(market.y - target.y).toBe(20);
+        expect(overlay.segments()).toContainEqual({ x1: 75, y1: 74, x2: 80, y2: 65 }); // same crisp pointed outline, fixed below Market
+        expect(overlay.segments()).toContainEqual({ x1: 80, y1: 65, x2: 75, y2: 56 });
     });
 
     it('mirrors Sell levels and uses red Market with orange SL and green TP price-axis tags', () => {

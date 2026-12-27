@@ -27,7 +27,7 @@ const ICON_ID = 'playground.trade';
 const STOP_COLOR = '#f5a623';
 const TARGET_COLOR = '#089981';
 const ENTRY_COLOR = '#2962ff';
-const DEFAULT_PLAN_LEVEL_FRACTION = 0.0025;
+const DEFAULT_PLAN_LEVEL_FRACTION = 0.0015;
 const POSITION_PLAN_PREFIX = 'PAPER POSITION PLAN · ';
 const ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 12.75h11.5M3.25 10.25l2.5-2.5 2 1.5 4-5"/><path d="M9.75 4.25h2v2"/></svg>';
 
@@ -489,10 +489,16 @@ export function registerTradeTicket(): () => void {
                 return [start, end, end];
             };
 
-            const writePositionPlan = (levels: PositionPlanLevels, times?: [number, number, number]): void => {
+            const writePositionPlan = (
+                levels: PositionPlanLevels,
+                times?: [number, number, number],
+                movedState?: { stop: boolean; target: boolean },
+            ): void => {
                 if (!activeChart) return;
                 const symbol = ctx.symbol;
                 const existing = findPlan(symbol);
+                const stopMoved = movedState?.stop ?? (existing?.props?.ticketPlanStopMoved === true);
+                const targetMoved = movedState?.target ?? (existing?.props?.ticketPlanTargetMoved === true);
                 const planPosition = account.position?.symbol === symbol ? account.position : null;
                 const notional = planPosition
                     ? planPosition.quantity * levels.entry
@@ -518,6 +524,8 @@ export function registerTradeTicket(): () => void {
                     showStopLabel: true,
                     showProgress: false,
                     dragHandlesOnly: true,
+                    ticketPlanStopMoved: stopMoved,
+                    ticketPlanTargetMoved: targetMoved,
                     priceLinePrice: lastBar?.close ?? levels.entry,
                     plannedQuantity: quantity,
                     profitColor: TARGET_COLOR,
@@ -607,12 +615,13 @@ export function registerTradeTicket(): () => void {
                 const times = drawing?.anchors.length === 3
                     ? [drawing.anchors[0]!.time, drawing.anchors[1]!.time, drawing.anchors[2]!.time] as [number, number, number]
                     : knownPlanTimes ?? planTimes();
-                writePositionPlan(levels, times);
+                writePositionPlan(levels, times, resetLevels ? { stop: false, target: false } : undefined);
             };
 
             const resetPlanLevel = (level: 'stopLoss' | 'takeProfit'): void => {
                 const position = account.position?.symbol === ctx.symbol ? account.position : null;
-                const current = positionPlanLevels(findPlan());
+                const drawing = findPlan();
+                const current = positionPlanLevels(drawing);
                 const reference = position?.entryPrice ?? current?.entry ?? entryPrice() ?? lastBar?.close;
                 if (!activeChart || reference === undefined) return;
                 const direction = position?.side ?? (side === 'buy' ? 'long' : 'short');
@@ -626,7 +635,13 @@ export function registerTradeTicket(): () => void {
                     account = setPaperBrackets(account, position.symbol, { [level]: levels[level] });
                     persist();
                 }
-                writePositionPlan(levels);
+                const movedState = {
+                    stop: drawing?.props?.ticketPlanStopMoved === true,
+                    target: drawing?.props?.ticketPlanTargetMoved === true,
+                };
+                if (level === 'stopLoss') movedState.stop = false;
+                else movedState.target = false;
+                writePositionPlan(levels, undefined, movedState);
                 render();
             };
 

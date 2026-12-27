@@ -107,7 +107,9 @@ export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 74;
 export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
 export const TICKET_PLAN_CONTROL_SIZE = 12;
 export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 36;
-export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = 18;
+export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
+/** Centers the idle TP/SL tags just outside the fixed Market badge. */
+export const TICKET_PLAN_IDLE_BUTTON_OFFSET = (TICKET_PLAN_ENTRY_BADGE_HEIGHT + TICKET_PLAN_LEVEL_BUTTON_HEIGHT) / 2 + 2;
 
 /** Shared rectangle for painting and hit-testing a ticket's compact TP/SL pill. */
 export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHeight: number): { x: number; top: number; width: number; height: number } {
@@ -175,6 +177,10 @@ export class PositionTool extends Drawing {
     showProgress!: boolean;
     /** Ticket plans show only draggable stop/target handles; the entry reference stays fixed. */
     dragHandlesOnly!: boolean;
+    /** Once moved, a ticket stop follows its actual price instead of the fixed idle position. */
+    ticketPlanStopMoved!: boolean;
+    /** Once moved, a ticket target follows its actual price instead of the fixed idle position. */
+    ticketPlanTargetMoved!: boolean;
     /** Latest market price for the ticket's fixed, short right-edge price line. */
     priceLinePrice!: number | undefined;
     /** Fixed base-unit quantity used for the ticket plan's live quote-currency P/L preview. */
@@ -197,6 +203,8 @@ export class PositionTool extends Drawing {
         if (this.lossColor === undefined) this.lossColor = PositionTool.DEFAULT_LOSS_COLOR;
         if (this.showProgress === undefined) this.showProgress = true;
         if (this.dragHandlesOnly === undefined) this.dragHandlesOnly = false;
+        if (this.ticketPlanStopMoved === undefined) this.ticketPlanStopMoved = false;
+        if (this.ticketPlanTargetMoved === undefined) this.ticketPlanTargetMoved = false;
     }
 
     /**
@@ -359,6 +367,8 @@ export class PositionTool extends Drawing {
      * collapse onto one direction. R:R (each side's distance from entry) is preserved.
      */
     override constrainHandleDrag(index: number): void {
+        if (this.dragHandlesOnly && index === 1) this.ticketPlanStopMoved = true;
+        if (this.dragHandlesOnly && index === 2) this.ticketPlanTargetMoved = true;
         const entry = this.anchors[0];
         const stop = this.anchors[1];
         const target = this.anchors[2];
@@ -541,12 +551,27 @@ export class PositionTool extends Drawing {
         return pts;
     }
 
+    /** The screen-space y for a ticket's TP/SL tag. Until that handle is moved, keep it a
+     *  fixed pixel distance from Market; afterwards it follows the handle's actual price. */
+    ticketPlanButtonY(index: 1 | 2, proj: Projector): number | null {
+        const anchor = this.anchors[index];
+        const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        if (levelY == null || !this.dragHandlesOnly) return levelY;
+        const moved = index === 1 ? this.ticketPlanStopMoved : this.ticketPlanTargetMoved;
+        if (moved) return levelY;
+        const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+        if (marketY == null) return levelY;
+        const isTarget = index === 2;
+        const isLong = this.directionLabel() === 'LONG';
+        const aboveMarket = isTarget === isLong;
+        return marketY + (aboveMarket ? -TICKET_PLAN_IDLE_BUTTON_OFFSET : TICKET_PLAN_IDLE_BUTTON_OFFSET);
+    }
+
     hitHandle(px: number, py: number, proj: Projector, tol: number): number {
         if (this.dragHandlesOnly) {
             const buttonLeft = ticketPlanMarkerLayout(proj.width).buyX;
-            for (const index of [1, 2]) {
-                const anchor = this.anchors[index];
-                const y = anchor ? proj.yOf(anchor.price, this.paneId) : null;
+            for (const index of [1, 2] as const) {
+                const y = this.ticketPlanButtonY(index, proj);
                 if (y == null) continue;
                 const rect = ticketPlanLevelButtonRect(buttonLeft, y, proj.height);
                 if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return index;
@@ -608,7 +633,11 @@ export class PositionTool extends Drawing {
             profitColor: this.profitColor,
             lossColor: this.lossColor,
             showProgress: this.showProgress,
-            ...(this.dragHandlesOnly ? { dragHandlesOnly: true } : {}),
+            ...(this.dragHandlesOnly ? {
+                dragHandlesOnly: true,
+                ticketPlanStopMoved: this.ticketPlanStopMoved,
+                ticketPlanTargetMoved: this.ticketPlanTargetMoved,
+            } : {}),
             ...(this.priceLinePrice !== undefined ? { priceLinePrice: this.priceLinePrice } : {}),
             ...(this.plannedQuantity !== undefined ? { plannedQuantity: this.plannedQuantity } : {}),
         };
@@ -631,6 +660,8 @@ export class PositionTool extends Drawing {
         if (typeof props.lossColor === 'string') this.lossColor = props.lossColor;
         if (typeof props.showProgress === 'boolean') this.showProgress = props.showProgress;
         if (typeof props.dragHandlesOnly === 'boolean') this.dragHandlesOnly = props.dragHandlesOnly;
+        if (typeof props.ticketPlanStopMoved === 'boolean') this.ticketPlanStopMoved = props.ticketPlanStopMoved;
+        if (typeof props.ticketPlanTargetMoved === 'boolean') this.ticketPlanTargetMoved = props.ticketPlanTargetMoved;
         if (typeof props.priceLinePrice === 'number' && Number.isFinite(props.priceLinePrice)) this.priceLinePrice = props.priceLinePrice;
         if (typeof props.plannedQuantity === 'number' && Number.isFinite(props.plannedQuantity) && props.plannedQuantity > 0) this.plannedQuantity = props.plannedQuantity;
     }

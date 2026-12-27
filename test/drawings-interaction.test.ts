@@ -479,6 +479,8 @@ describe('DrawingInteraction: click-move-click placement (measurement / position
             h.it.up(50, testCase.toY);
 
             expect(drawing.anchors[1]!.price, testCase.id).toBe(testCase.expectedStop);
+            expect(drawing.ticketPlanStopMoved, testCase.id).toBe(true);
+            expect(drawing.ticketPlanTargetMoved, testCase.id).toBe(false);
             expect(drawing.priceLinePrice, testCase.id).toBe(testCase.market); // Market remains fixed
         }
     });

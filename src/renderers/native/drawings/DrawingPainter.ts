@@ -480,14 +480,14 @@ export class DrawingPainter {
         tag(d.targetPrice, d.profitColor, TEXT.ticketPlanTargetPrice);
         const { buyX } = ticketPlanMarkerLayout(proj.width);
         const buttonLeft = buyX;
-        const button = (price: number, color: string, label: 'SL' | 'TP'): void => {
-            const y = proj.yOf(price, d.paneId);
+        const button = (index: 1 | 2, color: string, label: 'SL' | 'TP'): void => {
+            const y = d.ticketPlanButtonY(index, proj);
             if (y == null || (rect && (y < rect.top || y > rect.top + rect.height))) return;
             this.paintTicketPlanLevelButton(ctx, buttonLeft, y, color, label, proj.height);
         };
-        // Keep the buttons in the top overlay and align their left edges with the fixed Market badge.
-        button(d.stopPrice, d.lossColor, 'SL');
-        button(d.targetPrice, d.profitColor, 'TP');
+        // Keep idle buttons just above/below fixed Market; moved buttons follow their real prices.
+        button(1, d.lossColor, 'SL');
+        button(2, d.profitColor, 'TP');
     }
 
     /** A hovered part's tip: a small plate beside the pointer, kept inside the plot. */
@@ -1333,8 +1333,7 @@ export class DrawingPainter {
     private paintTicketPlanLevelButton(ctx: CanvasRenderingContext2D, buttonLeft: number, y: number, color: string, label: 'SL' | 'TP', plotHeight: number): void {
         const rect = ticketPlanLevelButtonRect(buttonLeft, y, plotHeight);
         ctx.save();
-        ctx.beginPath();
-        roundRect(ctx, rect.x, rect.top, rect.width, rect.height, 5);
+        ticketPlanTagPath(ctx, rect.x, rect.top, rect.width, rect.height);
         ctx.fillStyle = BADGE_FILL;
         ctx.fill();
         ctx.strokeStyle = color;
@@ -1344,7 +1343,7 @@ export class DrawingPainter {
         ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, rect.x + rect.width / 2, rect.top + rect.height / 2);
+        ctx.fillText(label, rect.x + (rect.width - 5) / 2, rect.top + rect.height / 2);
         ctx.restore();
     }
 
@@ -2393,6 +2392,21 @@ export class DrawingPainter {
             ctx.stroke();
         }
     }
+}
+
+/** A compact outlined trade tag: clipped left corners and the pointed right edge used in the references. */
+function ticketPlanTagPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+    const corner = Math.min(3, h / 4);
+    const point = Math.min(5, w / 5);
+    ctx.beginPath();
+    ctx.moveTo(x, y + corner);
+    ctx.lineTo(x, y + h - corner);
+    ctx.lineTo(x + corner, y + h);
+    ctx.lineTo(x + w - point, y + h);
+    ctx.lineTo(x + w, y + h / 2);
+    ctx.lineTo(x + w - point, y);
+    ctx.lineTo(x + corner, y);
+    ctx.closePath();
 }
 
 /** Begin a rounded-rectangle path (arcTo-based, no `ctx.roundRect` dependency). */
