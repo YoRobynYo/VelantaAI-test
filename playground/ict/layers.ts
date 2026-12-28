@@ -26,6 +26,7 @@ import {
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-analysis';
+import { analyzeIct7, type Ict7Route } from './ict7-analysis';
 
 export const ICT_LAYER_TYPES = {
     base: 'playground.ict.base',
@@ -35,6 +36,7 @@ export const ICT_LAYER_TYPES = {
     ict4: 'playground.ict.4',
     ict5: 'playground.ict.5',
     ict6: 'playground.ict.6',
+    ict7: 'playground.ict.7',
 } as const;
 
 export type IctLayerType = typeof ICT_LAYER_TYPES[keyof typeof ICT_LAYER_TYPES];
@@ -66,7 +68,8 @@ type LayerPayload =
     | { kind: 'ict3'; analysis: Ict3Analysis }
     | { kind: 'ict4'; patterns: PatternMark[] }
     | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis }
-    | { kind: 'ict6'; gaps: FairValueGap[] };
+    | { kind: 'ict6'; gaps: FairValueGap[] }
+    | { kind: 'ict7'; route: Ict7Route | null };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
 const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
@@ -158,6 +161,8 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
         }
         case ICT_LAYER_TYPES.ict6:
             return { kind: 'ict6', gaps: analyzeFairValueGaps(bars as FvgBar[], 60) };
+        case ICT_LAYER_TYPES.ict7:
+            return { kind: 'ict7', route: analyzeIct7(bars) };
     }
 }
 
@@ -792,6 +797,103 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
+function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
+    const route = payload.route;
+    if (!route) return;
+    const { bars } = args;
+    if (bars.length === 0) return;
+    const bullish = route.direction === 'bullish';
+    const color = bullish ? '#30c88b' : '#f36f78';
+    const lastIndex = bars.length - 1;
+    const startX = xAt(args, route.chochIndex);
+    const lastX = xAt(args, lastIndex);
+    const endX = args.coords.width - 1;
+    const anchorX = Math.max(startX, lastX);
+    const targetY = priceY(args, route.targetPrice);
+    const invalidationY = priceY(args, route.invalidationPrice);
+    if (![startX, lastX, targetY, invalidationY].every(Number.isFinite)) return;
+
+    ctx.save();
+    clipPlot(ctx, args);
+
+    // FVG the route returns to (stage 3), drawn as a faint zone.
+    if (route.fvg && route.fvgReturnIndex !== undefined) {
+        const gap = route.fvg;
+        const fvgLeft = xAt(args, gap.confirmedIndex);
+        const fvgRight = xAt(args, route.fvgReturnIndex);
+        const fvgHighY = priceY(args, gap.high);
+        const fvgLowY = priceY(args, gap.low);
+        if ([fvgLeft, fvgRight, fvgHighY, fvgLowY].every(Number.isFinite) && fvgRight > fvgLeft) {
+            const top = Math.min(fvgHighY, fvgLowY);
+            const height = Math.max(1, Math.abs(fvgLowY - fvgHighY));
+            ctx.fillStyle = bullish ? 'rgba(48,200,139,0.14)' : 'rgba(243,111,120,0.14)';
+            ctx.fillRect(fvgLeft, top, fvgRight - fvgLeft, height);
+        }
+    }
+
+    // Dashed route from the CHoCH right of the last candle to the target level.
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(anchorX, targetY);
+    ctx.lineTo(endX, targetY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(anchorX, invalidationY);
+    ctx.lineTo(endX, invalidationY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Route polyline: CHoCH → last candle → target.
+    const chochY = priceY(args, route.chochPrice);
+    const lastClose = bars[lastIndex]?.close;
+    const lastY = lastClose !== undefined && Number.isFinite(lastClose) ? priceY(args, lastClose) : chochY;
+    ctx.beginPath();
+    ctx.moveTo(startX, chochY);
+    ctx.lineTo(anchorX, lastY);
+    ctx.lineTo(endX, targetY);
+    ctx.stroke();
+
+    // Target / invalidation markers.
+    const marker = (y: number, label: string, text: string) => {
+        ctx.save();
+        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+        ctx.strokeText(text, endX - 6, y);
+        ctx.fillStyle = color;
+        ctx.fillText(text, endX - 6, y);
+        ctx.restore();
+        void label;
+    };
+    marker(targetY, 'target', `Target ${route.targetPrice}`);
+    marker(invalidationY, 'invalidation', `Invalidation ${route.invalidationPrice}`);
+
+    // Stage + disclaimer near the last candle.
+    const labelY = Math.min(targetY, invalidationY, lastY) - 14;
+    ctx.save();
+    ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+    const stageText = `Possible route — ${route.stage} of 3`;
+    ctx.strokeText(stageText, anchorX + 6, labelY);
+    ctx.fillStyle = color;
+    ctx.fillText(stageText, anchorX + 6, labelY);
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(220,228,240,0.85)';
+    const disclaimer = 'Test scenario, not a prediction';
+    ctx.strokeText(disclaimer, anchorX + 6, labelY - 16);
+    ctx.fillText(disclaimer, anchorX + 6, labelY - 16);
+    ctx.restore();
+
+    ctx.restore();
+}
+
 class IctLayer implements RendererLayerInstance {
     private canvas: HTMLCanvasElement | null = null;
     private context: CanvasRenderingContext2D | null = null;
@@ -831,6 +933,9 @@ class IctLayer implements RendererLayerInstance {
                 break;
             case ICT_LAYER_TYPES.ict6:
                 if (payload.kind === 'ict6') drawIct6(ctx, args, payload);
+                break;
+            case ICT_LAYER_TYPES.ict7:
+                if (payload.kind === 'ict7') drawIct7(ctx, args, payload);
                 break;
         }
     }
@@ -890,6 +995,7 @@ const TITLES: Record<IctLayerType, [string, string]> = {
     [ICT_LAYER_TYPES.ict4]: ['playground.ict.4.title', 'ICT 4 — Candle Names'],
     [ICT_LAYER_TYPES.ict5]: ['playground.ict.5.title', 'ICT 5 — BOS/CHoCH & Supply/Demand'],
     [ICT_LAYER_TYPES.ict6]: ['playground.ict.6.title', 'ICT 6 — Fair Value Gaps'],
+    [ICT_LAYER_TYPES.ict7]: ['playground.ict.7.title', 'ICT 7 — Possible Routes (Test)'],
 };
 
 export function registerIctLayers(): void {

@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeIct7, type Ict7Bar } from '../playground/ict/ict7-analysis';
+
+/** Bars from a close path; high/low default to close ±1 unless overridden. */
+function path(closes: number[], overrides: Record<number, Partial<Ict7Bar>> = {}): Ict7Bar[] {
+  return closes.map((close, i) => ({
+    time: i * 60_000,
+    open: close,
+    high: close + 1,
+    low: close - 1,
+    close,
+    ...overrides[i],
+  }));
+}
+
+function run(start: number, steps: Array<[number, number]>): number[] {
+  const closes = [start];
+  let value = start;
+  for (const [step, count] of steps) {
+    for (let i = 0; i < count; i += 1) { value += step; closes.push(value); }
+  }
+  return closes;
+}
+
+/**
+ * Bearish route fixture: down-leg, two pushes up (swing high 124 at index 27),
+ * dip, bounce bar 34 wicks to 127 and closes back inside (the sweep), then a
+ * down move with an internal bearish CHoCH at index 39 (breaking 106), a
+ * bearish FVG (115–120) formed by that move, and a tail that stops above the
+ * swing low at 83 (index 8).
+ */
+function bearishRoute(): Ict7Bar[] {
+  return path(run(100, [[-2, 8], [3, 8], [-3, 3], [3, 8], [-4, 4], [5, 3], [-4, 8], [6, 1], [-3, 2]]), {
+    34: { high: 127, low: 120, close: 122, open: 122 },
+    35: { high: 125, low: 112, close: 114, open: 114 },
+  });
+}
+
+/** Mirror image: swing low 76 at index 27, sweep wick to 73 at index 34,
+ *  internal bullish CHoCH at 39 (breaking 94), bullish FVG 80–85, target 117. */
+function bullishRoute(): Ict7Bar[] {
+  return path(run(100, [[2, 8], [-3, 8], [3, 3], [-3, 8], [4, 4], [-5, 3], [4, 8], [-6, 1], [3, 2]]), {
+    34: { high: 80, low: 73, close: 78, open: 78 },
+    35: { high: 88, low: 75, close: 86, open: 86 },
+  });
+}
+
+describe('ICT7 possible routes analysis', () => {
+  it('finds a bearish route at stage 2 after a high sweep and bearish CHoCH', () => {
+    const route = analyzeIct7(bearishRoute());
+
+    expect(route).toMatchObject({
+      direction: 'bearish',
+      sweepSide: 'high',
+      sweepIndex: 34,
+      swingIndex: 27,
+      swingPrice: 124,
+      sweepWickPrice: 127,
+      chochIndex: 39,
+      chochPrice: 106,
+      stage: 2,
+      targetPrice: 83,
+      targetSwingIndex: 8,
+      invalidationPrice: 127,
+    });
+    expect(route?.fvg).toMatchObject({ direction: 'bearish', low: 115, high: 120, confirmedIndex: 36 });
+    expect(route?.fvgReturnIndex).toBeUndefined();
+  });
+
+  it('finds a bullish route at stage 2 after a low sweep and bullish CHoCH', () => {
+    const route = analyzeIct7(bullishRoute());
+
+    expect(route).toMatchObject({
+      direction: 'bullish',
+      sweepSide: 'low',
+      sweepIndex: 34,
+      swingIndex: 27,
+      swingPrice: 76,
+      sweepWickPrice: 73,
+      chochIndex: 39,
+      chochPrice: 94,
+      stage: 2,
+      targetPrice: 117,
+      targetSwingIndex: 8,
+      invalidationPrice: 73,
+    });
+    expect(route?.fvg).toMatchObject({ direction: 'bullish', low: 80, high: 85, confirmedIndex: 36 });
+    expect(route?.fvgReturnIndex).toBeUndefined();
+  });
+
+  it('advances to stage 3 when price returns to the FVG after the CHoCH', () => {
+    const bars = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 118, high: 121, low: 116, close: 118 },
+    ];
+
+    const route = analyzeIct7(bars);
+    expect(route?.stage).toBe(3);
+    expect(route?.fvgReturnIndex).toBe(46);
+  });
+
+  it('removes the route when a candle closes beyond the sweep wick (invalidation)', () => {
+    const bearishInvalidated = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 120, high: 130, low: 119, close: 129 },
+    ];
+    expect(analyzeIct7(bearishInvalidated)).toBeNull();
+
+    const bullishInvalidated = [
+      ...bullishRoute(),
+      { time: 46 * 60_000, open: 80, high: 81, low: 70, close: 71 },
+    ];
+    expect(analyzeIct7(bullishInvalidated)).toBeNull();
+  });
+
+  it('removes the route once the target swing is hit', () => {
+    const bars = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 90, high: 91, low: 84, close: 85 },
+      { time: 47 * 60_000, open: 85, high: 86, low: 82, close: 83 },
+    ];
+
+    expect(analyzeIct7(bars)).toBeNull();
+  });
+
+  it('gives no route when the CHoCH happens without a preceding sweep', () => {
+    // Same shape as the bearish route, but no candle wicks beyond the swing
+    // high at 124: the internal bearish CHoCH still occurs, out of order.
+    const bars = path(run(100, [[-2, 8], [3, 8], [-3, 3], [3, 8], [-4, 4], [5, 3], [-4, 8], [6, 1], [-3, 2]]));
+
+    expect(analyzeIct7(bars)).toBeNull();
+  });
+
+  it('gives no route before the CHoCH, or with only a sweep', () => {
+    expect(analyzeIct7(bearishRoute().slice(0, 34))).toBeNull(); // before the sweep bar
+    expect(analyzeIct7(bearishRoute().slice(0, 37))).toBeNull(); // sweep done, no CHoCH yet
+    expect(analyzeIct7([])).toBeNull();
+  });
+});

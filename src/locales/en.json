@@ -444,6 +444,7 @@
     "drawing.position.ticketPlanSell": "Sell",
     "drawing.position.ticketPlanSellMarket": "SELL · MARKET",
     "drawing.position.ticketPlanStopPrice": "SL {price}",
+    "drawing.position.ticketPlanTarget2Price": "TP2 {price}",
     "drawing.position.ticketPlanTargetPrice": "TP {price}",
     "drawing.position.unit.points": "Points",
     "drawing.position.unit.price": "Price",

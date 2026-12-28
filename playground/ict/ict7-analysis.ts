@@ -1,0 +1,210 @@
+import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
+import { analyzeStructure } from './ict4-analysis';
+import { analyzeFairValueGaps, type FairValueGap } from './ict6-analysis';
+
+export interface Ict7Bar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+export type Ict7Direction = 'bullish' | 'bearish';
+
+/** Which side of the range the liquidity sweep took. Sweeping a swing high
+ *  (wick above it, close back inside) leads to a bearish route down; sweeping
+ *  a swing low leads to a bullish route up. */
+export type Ict7SweepSide = 'high' | 'low';
+
+export interface Ict7Route {
+  direction: Ict7Direction;
+  sweepSide: Ict7SweepSide;
+  /** Candle whose wick swept the swing and closed back inside. */
+  sweepIndex: number;
+  /** The confirmed swing that was swept. */
+  swingIndex: number;
+  swingPrice: number;
+  /** Extreme wick of the sweep candle; a later close beyond it invalidates. */
+  sweepWickPrice: number;
+  /** Internal CHoCH candle that followed the sweep. */
+  chochIndex: number;
+  chochPrice: number;
+  /** FVG created by the post-CHoCH move, if price has returned to it. */
+  fvg?: FairValueGap;
+  /** First candle after the CHoCH whose range returns to the FVG, if any. */
+  fvgReturnIndex?: number;
+  /** 2 = sweep + CHoCH done, awaiting the FVG return. 3 = price has returned. */
+  stage: 2 | 3;
+  /** Nearest unreached swing low (bearish route) or swing high (bullish route) beyond the CHoCH. */
+  targetPrice: number;
+  targetSwingIndex: number;
+  /** Sweep wick extreme; a candle close beyond it removes the route. */
+  invalidationPrice: number;
+  /** Index of the target swing candle, for drawing the route endpoint. */
+  targetIndex: number;
+}
+
+export interface Ict7AnalysisOptions {
+  swings?: readonly SwingPoint[];
+  chochEvents?: readonly ReturnType<typeof analyzeStructure>['breaks'][number][];
+  gaps?: readonly FairValueGap[];
+  /** How many recent FVGs to consider. Defaults to the ICT6 window of 60. */
+  maxGaps?: number;
+}
+
+interface SweepCandidate {
+  index: number;
+  side: Ict7SweepSide;
+  swing: SwingPoint;
+  wickPrice: number;
+}
+
+function findSweeps(
+  bars: readonly Ict7Bar[],
+  swings: readonly SwingPoint[],
+): SweepCandidate[] {
+  const sweeps: SweepCandidate[] = [];
+  for (const swing of swings) {
+    for (let index = swing.index + 1; index < bars.length; index += 1) {
+      const bar = bars[index]!;
+      if (swing.kind === 'high') {
+        if (bar.high > swing.price && bar.close <= swing.price) {
+          sweeps.push({ index, side: 'high', swing, wickPrice: bar.high });
+          break;
+        }
+        // Price travelled on through the swing without closing back inside:
+        // this swing can no longer be swept by a later candle.
+        if (bar.close > swing.price) break;
+      } else {
+        if (bar.low < swing.price && bar.close >= swing.price) {
+          sweeps.push({ index, side: 'low', swing, wickPrice: bar.low });
+          break;
+        }
+        if (bar.close < swing.price) break;
+      }
+    }
+  }
+  return sweeps.sort((a, b) => a.index - b.index || a.swing.index - b.swing.index);
+}
+
+/**
+ * The route target: the nearest confirmed swing in the route direction beyond
+ * the CHoCH level that price has not reached since the CHoCH. Swings price has
+ * already traded through are spent, so they are skipped.
+ */
+function nextTargetSwing(
+  bars: readonly Ict7Bar[],
+  swings: readonly SwingPoint[],
+  direction: Ict7Direction,
+  choch: { index: number; price: number },
+): SwingPoint | undefined {
+  const kind = direction === 'bullish' ? 'high' : 'low';
+  const beyond = direction === 'bullish'
+    ? (price: number) => price > choch.price
+    : (price: number) => price < choch.price;
+  const reached = (price: number): boolean => {
+    for (let index = choch.index + 1; index < bars.length; index += 1) {
+      const bar = bars[index]!;
+      if (direction === 'bullish' ? bar.high >= price : bar.low <= price) return true;
+    }
+    return false;
+  };
+  return swings
+    .filter((swing) => swing.kind === kind && swing.index < choch.index && beyond(swing.price))
+    .sort((a, b) => Math.abs(a.price - choch.price) - Math.abs(b.price - choch.price))
+    .find((swing) => !reached(swing.price));
+}
+
+/**
+ * Find the most recent "possible route" (test scenario only):
+ *
+ * 1. Liquidity sweep — a wick beyond a confirmed swing high/low that closes
+ *    back inside the swing level.
+ * 2. An internal CHoCH in the opposite direction after the sweep.
+ * 3. Price returns to an FVG created by that post-CHoCH move.
+ *
+ * A route exists from step 2 (`stage: 2`), becomes `stage: 3` once price
+ * returns to the FVG, and is removed when a candle closes beyond the sweep
+ * wick (invalidation) or when price reaches the target swing. Only the most
+ * recent live route is returned. This is a drawing aid, not a prediction:
+ * no orders, no probabilities.
+ */
+export function analyzeIct7(
+  bars: readonly Ict7Bar[],
+  options: Ict7AnalysisOptions = {},
+): Ict7Route | null {
+  if (bars.length === 0) return null;
+  const swings = options.swings ?? findConfirmedSwings(bars);
+  const chochs = (options.chochEvents ?? analyzeStructure(bars).breaks).filter(
+    (event) => event.label === 'CHoCH' && event.kind === 'internal',
+  );
+  const gaps = options.gaps ?? analyzeFairValueGaps(bars, options.maxGaps ?? 60);
+  const sweeps = findSweeps(bars, swings);
+  if (sweeps.length === 0 || chochs.length === 0) return null;
+
+  // Most recent sweep first: a route must survive to the last closed candle.
+  for (let sweepPos = sweeps.length - 1; sweepPos >= 0; sweepPos -= 1) {
+    const sweep = sweeps[sweepPos]!;
+    const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
+    const choch = chochs.find(
+      (event) => event.index > sweep.index && event.direction === direction,
+    );
+    if (!choch) continue;
+    const target = nextTargetSwing(bars, swings, direction, choch);
+    if (!target) continue;
+
+    const invalidationPrice = sweep.wickPrice;
+    // A close beyond the sweep wick (back through the swept extreme) kills the route:
+    // above the wick after a high sweep, below it after a low sweep.
+    let invalidated = false;
+    for (let index = sweep.index + 1; index < bars.length; index += 1) {
+      const close = bars[index]!.close;
+      if (sweep.side === 'high' ? close > invalidationPrice : close < invalidationPrice) {
+        invalidated = true;
+        break;
+      }
+    }
+    if (invalidated) continue;
+
+    // FVG created by the move that produced the CHoCH (confirmed at or before
+    // the CHoCH candle, in the route direction), then the first later candle
+    // whose range returns into it.
+    const gap = gaps.find(
+      (candidate) =>
+        candidate.direction === direction
+        && candidate.confirmedIndex >= sweep.index
+        && candidate.confirmedIndex <= choch.index,
+    );
+    let fvgReturnIndex: number | undefined;
+    if (gap) {
+      for (let index = choch.index + 1; index < bars.length; index += 1) {
+        const bar = bars[index]!;
+        if (bar.low <= gap.high && bar.high >= gap.low) {
+          fvgReturnIndex = index;
+          break;
+        }
+      }
+    }
+
+    return {
+      direction,
+      sweepSide: sweep.side,
+      sweepIndex: sweep.index,
+      swingIndex: sweep.swing.index,
+      swingPrice: sweep.swing.price,
+      sweepWickPrice: sweep.wickPrice,
+      chochIndex: choch.index,
+      chochPrice: choch.price,
+      ...(gap ? { fvg: gap } : {}),
+      ...(fvgReturnIndex !== undefined ? { fvgReturnIndex } : {}),
+      stage: fvgReturnIndex !== undefined ? 3 : 2,
+      targetPrice: target.price,
+      targetSwingIndex: target.index,
+      invalidationPrice,
+      targetIndex: target.index,
+    };
+  }
+  return null;
+}
