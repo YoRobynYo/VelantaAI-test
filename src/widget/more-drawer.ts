@@ -11,7 +11,7 @@ import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { Drawer } from '@luxalgo/vela-ui/drawer';
 import { iconEl } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
-import { layoutGridCanvas, layoutGridLabel, paintLayoutGrid } from './layout-picker';
+import type { LayoutScreenChoice } from './layout-picker';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
 
@@ -72,6 +72,8 @@ const CSS = css`@layer vela.chrome {
 .vela-md-row[data-disabled] { opacity: 0.4; cursor: default; }
 .vela-md-row[data-disabled]:active { background: transparent; }
 .vela-md-row .vela-icon { flex: none; font-size: 17px; width: 17px; height: 17px; color: ${t.fg.muted}; }
+.vela-md-row .vela-md-glyph { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: ${t.fg.muted}; }
+.vela-md-row .vela-md-glyph svg { width: 22px; height: 22px; display: block; }
 .vela-md-row-label { flex: 1 1 auto; min-width: 0; font-size: 14px; color: ${t.fg.bright}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-md-row-value { flex: none; font-size: 13px; color: ${t.fg.muted}; }
 .vela-md-back {
@@ -90,10 +92,7 @@ const CSS = css`@layer vela.chrome {
     box-sizing: border-box;
     -webkit-tap-highlight-color: transparent;
 }
-/* The layout sub-view's grid canvas, centered and touch-sized (the base .vela-lp-grid
-   squares are popover-sized for a mouse). */
-.vela-md-gridwrap { display: flex; justify-content: center; padding: 14px 0 10px; }
-.vela-md-gridwrap .vela-lp-grid { grid-template-columns: repeat(4, 44px); grid-auto-rows: 44px; gap: 8px; }
+/* The layout sub-view's screen choices use the shared .vela-md-row rows. */
 .vela-md-section {
     padding: 12px 2px 4px;
     font-size: 12px;
@@ -139,15 +138,15 @@ export interface MoreDrawerOptions {
     /** Contributed PRIMARY actions (left cluster, menu-placed) — rows right after Layout. */
     primaryActions?: () => MoreDrawerAction[];
     /** Multi-chart layout switching (workspace shells) — the row is hidden when omitted.
-     *  The sub-view carries the SAME surface as the desktop layout dropdown: the 4×4
-     *  tap-to-apply grid canvas, the presets the canvas cannot express as rows, and the
+     *  The sub-view carries the SAME surface as the desktop layout dropdown: the
+     *  screen-count choices (1, 2, 3, 4 screens…), the other presets as rows, and the
      *  sync switches. Everything is read live at open. */
     layout?: {
-        /** Current layout's canvas shape (null = a preset the canvas cannot express). */
-        shape: () => { rows: number; cols: number } | null;
-        /** Registered layouts NOT expressible on the canvas — rendered as labeled rows. */
+        /** The screen-count choices, each with its arrangement glyph. */
+        screens: () => LayoutScreenChoice[];
+        /** Registered layouts outside the screen counts — rendered as labeled rows. */
         presets: () => Array<{ id: string; label: string; checked: boolean }>;
-        onSelectGrid: (rows: number, cols: number) => void;
+        onSelectScreen: (id: string) => void;
         onSelectPreset: (id: string) => void;
         syncs?: () => Array<{ id: string; label: string; checked: boolean }>;
         onToggleSync?: (id: string) => void;
@@ -221,6 +220,12 @@ export class MoreDrawer {
             const icon = iconEl(opts.icon, doc);
             if (opts.glyph) icon.innerHTML = opts.glyph;
             el.appendChild(icon);
+        } else if (opts.glyph) {
+            const glyph = doc.createElement('span');
+            glyph.className = 'vela-md-glyph';
+            glyph.setAttribute('aria-hidden', 'true');
+            glyph.innerHTML = opts.glyph;
+            el.appendChild(glyph);
         }
         const text = doc.createElement('span');
         text.className = 'vela-md-row-label';
@@ -279,8 +284,7 @@ export class MoreDrawer {
         const current = this.opts.priceStyles().find((s) => s.id === this.opts.priceStyle());
         list.appendChild(this.row(doc, this.t(TEXT.chartType), { icon: 'style-line', value: current?.label, chevron: true, onClick: () => this.show('style') }));
         if (this.opts.layout) {
-            const shape = this.opts.layout.shape();
-            const value = shape ? layoutGridLabel(shape.cols, shape.rows, this.opts.i18n) : this.opts.layout.presets().find((p) => p.checked)?.label;
+            const value = this.opts.layout.screens().find((s) => s.checked)?.label ?? this.opts.layout.presets().find((p) => p.checked)?.label;
             list.appendChild(this.row(doc, this.t(TEXT.layout), { icon: 'layout', glyph: this.opts.layout.glyph?.(), value, chevron: true, onClick: () => this.show('layout') }));
         }
         for (const act of this.opts.primaryActions?.() ?? []) list.appendChild(this.actionRow(doc, act));
@@ -340,20 +344,20 @@ export class MoreDrawer {
         if (!layout) return;
         const list = doc.createElement('div');
         list.className = 'vela-md-list';
-        // The desktop dropdown's grid canvas, touch-sized: the current rows×cols
-        // rectangle is lit, a tap applies that grid immediately (no hover preview).
-        const wrap = doc.createElement('div');
-        wrap.className = 'vela-md-gridwrap';
-        const { el: grid, squares } = layoutGridCanvas(doc, this.opts.i18n);
-        paintLayoutGrid(squares, layout.shape());
-        grid.addEventListener('click', (e) => {
-            const sq = (e.target as Element | null)?.closest?.('.vela-lp-sq');
-            if (!(sq instanceof HTMLButtonElement)) return;
-            layout.onSelectGrid(Number(sq.dataset.r) + 1, Number(sq.dataset.c) + 1);
-            this.drawer.hide();
-        });
-        wrap.appendChild(grid);
-        list.appendChild(wrap);
+        // The same screen-count choices as the desktop dropdown (1, 2, 3, 4 screens),
+        // as touch rows — a tap applies immediately.
+        for (const screen of layout.screens()) {
+            list.appendChild(
+                this.row(doc, screen.label, {
+                    glyph: screen.glyph,
+                    checked: screen.checked,
+                    onClick: () => {
+                        layout.onSelectScreen(screen.id);
+                        this.drawer.hide();
+                    },
+                }),
+            );
+        }
         for (const preset of layout.presets()) {
             list.appendChild(
                 this.row(doc, preset.label, {

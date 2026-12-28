@@ -3,7 +3,7 @@
 // (one screen = `[ ]`, four screens = a 2×2 grid), placed at the declared track
 // weights. Clicking the button opens the layout picker menu.
 import { describe, it, expect, beforeAll } from 'vitest';
-import { layoutGlyph, layoutDefinition, layoutForGrid, registerBuiltinLayouts, type LayoutDefinition } from '../src/workspace/layouts';
+import { layoutGlyph, layoutDefinition, layoutForGrid, registerBuiltinLayouts, screenChoices, type LayoutDefinition } from '../src/workspace/layouts';
 
 beforeAll(() => registerBuiltinLayouts());
 
@@ -34,8 +34,17 @@ describe('layoutGlyph', () => {
         expect(layoutGlyph(builtin('1'))).not.toContain('<path');
         expect(seams(layoutGlyph(builtin('2h')))).toBe('M8 1.5V14.5');
         expect(seams(layoutGlyph(builtin('2v')))).toBe('M1.5 8H14.5');
+        // 3 screens: one tall chart beside two stacked — the vertical seam runs
+        // full height, the horizontal one only splits the right column.
+        expect(seams(layoutGlyph(builtin('3')))).toBe('M8 1.5V14.5M8 8H14.5');
         expect(seams(layoutGlyph(builtin('4')))).toBe('M8 1.5V14.5M1.5 8H14.5');
         expect(seams(layoutGlyph(builtin('8')))).toBe('M4.75 1.5V14.5M8 1.5V14.5M11.25 1.5V14.5M1.5 8H14.5');
+    });
+
+    it('offers exactly 1, 2, 3, then 4 screens, in that order', () => {
+        const choices = screenChoices();
+        expect(choices.map((c) => c.cells.length)).toEqual([1, 2, 3, 4]);
+        expect(choices.map((c) => c.id)).toEqual(['1', '2h', '3', '4']);
     });
 
     it('draws the picker-composed grids', () => {

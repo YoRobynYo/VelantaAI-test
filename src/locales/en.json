@@ -2655,6 +2655,7 @@
     "workspace.keys.zoomIn": "Zoom in",
     "workspace.keys.zoomOut": "Zoom out",
     "workspace.layout.grid": "{cols} × {rows} grid",
+    "workspace.layout.grid3": "3 screens",
     "workspace.layout.grid4": "4 grid",
     "workspace.layout.grid8": "8 grid",
     "workspace.layout.sideBySide": "2 side by side",

@@ -2659,6 +2659,7 @@ export interface VelaCoreMessageCatalog {
     'workspace.keys.zoomIn': string;
     'workspace.keys.zoomOut': string;
     'workspace.layout.grid': string;
+    'workspace.layout.grid3': string;
     'workspace.layout.grid4': string;
     'workspace.layout.grid8': string;
     'workspace.layout.sideBySide': string;

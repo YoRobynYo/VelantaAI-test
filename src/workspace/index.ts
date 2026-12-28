@@ -19,6 +19,7 @@ export {
     layoutForGrid,
     ensureLayout,
     layoutShape,
+    screenChoices,
     GRID_PICKER_MAX,
 } from './layouts';
 export type { LayoutDefinition, LayoutRegistration, LayoutShape, TrackSizes } from './layouts';

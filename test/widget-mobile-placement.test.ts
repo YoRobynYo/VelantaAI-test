@@ -98,7 +98,7 @@ describe('mobile placement', () => {
             onTogglePanel: () => {},
             primaryActions: () => [{ label: 'Replay', icon: 'replay', run: () => {} }],
             actions: () => [{ label: 'Tool', run: () => {} }],
-            layout: { shape: () => ({ rows: 2, cols: 2 }), presets: () => [], onSelectGrid: () => {}, onSelectPreset: () => {} },
+            layout: { screens: () => [{ id: '4', label: '4 screens', checked: true }], presets: () => [], onSelectScreen: () => {}, onSelectPreset: () => {} },
         });
         drawer.open();
         const rows = [...document.querySelectorAll('.vela-md-row .vela-md-row-label')].map((e) => e.textContent);
