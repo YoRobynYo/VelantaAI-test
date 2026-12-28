@@ -1,12 +1,13 @@
-// The topbar's layout button draws the CURRENT layout: a 16px line glyph generated from the
-// layout definition — the frame is the grid, seams only where neighboring tracks hold
-// different slots, placed at the declared track weights.
+// The topbar's layout button draws the CURRENT layout as a clear multi-screen glyph:
+// a bold 16px frame with seams only where neighboring tracks hold different slots
+// (one screen = `[ ]`, four screens = a 2×2 grid), placed at the declared track
+// weights. Clicking the button opens the layout picker menu.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { layoutGlyph, layoutDefinition, layoutForGrid, registerBuiltinLayouts, type LayoutDefinition } from '../src/workspace/layouts';
 
 beforeAll(() => registerBuiltinLayouts());
 
-/** The seam path of a glyph (`''` when it draws the frame alone). */
+/** The seam path of a glyph (`''` when it draws the frame alone: one screen, `[ ]`). */
 function seams(svg: string): string {
     return /<path d="([^"]*)"/.exec(svg)?.[1] ?? '';
 }
@@ -18,15 +19,14 @@ function builtin(id: string): LayoutDefinition {
 }
 
 describe('layoutGlyph', () => {
-    it('speaks the topbar icon language: 16px box, currentColor stroke 1.2, round joins, no fill', () => {
+    it('speaks the topbar icon language: 16px box, currentColor, round joins, bold frame', () => {
         const svg = layoutGlyph(builtin('4'));
         expect(svg).toMatch(/^<svg /);
         expect(svg).toContain('viewBox="0 0 16 16"');
         expect(svg).toContain('stroke="currentColor"');
-        expect(svg).toContain('stroke-width="1.2"');
         expect(svg).toContain('stroke-linejoin="round"');
-        expect(svg).toContain('fill="none"');
-        expect(svg).toContain('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/>');
+        expect(svg).toContain('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5" fill="none" stroke-width="1.7"/>');
+        expect(svg).toContain('stroke-width="1.7"');
     });
 
     it('draws each built-in layout', () => {

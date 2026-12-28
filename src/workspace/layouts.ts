@@ -218,10 +218,12 @@ function glyphStops(weights: readonly number[], n: number): number[] {
 }
 
 /**
- * A 16px line glyph of a layout's cell arrangement (`<svg>` markup) — PURE. The frame
- * is the whole grid; a seam is drawn only where two neighboring tracks hold DIFFERENT
- * slots (the {@link occupancyGrid} rule the splitters follow), so a cell spanning
- * several tracks reads as one. Seams sit at the declared track weights.
+ * A 16px multi-screen glyph of a layout's cell arrangement (`<svg>` markup) — PURE.
+ * A bold frame holds the grid; a seam is drawn only where two neighboring tracks hold
+ * DIFFERENT slots (the {@link occupancyGrid} rule the splitters follow), so a cell
+ * spanning several tracks reads as one screen. One screen reads as `[ ]`; four
+ * screens as a 2×2 grid. Seams sit at the declared track weights. Clicking the
+ * button still opens the layout picker menu.
  */
 export function layoutGlyph(def: LayoutDefinition): string {
     const grid = occupancyGrid(def);
@@ -253,8 +255,10 @@ export function layoutGlyph(def: LayoutDefinition): string {
             }
         }
     }
-    const frame = `<rect x="${GLYPH_MIN}" y="${GLYPH_MIN}" width="${GLYPH_SPAN}" height="${GLYPH_SPAN}" rx="1.5"/>`;
-    return svg16(seams.length > 0 ? `${frame}<path d="${seams.join('')}"/>` : frame);
+    // Bold outline so the multi-screen mark stays crisp at button size (filled
+    // panes merge into a blob at 16px).
+    const frame = `<rect x="${GLYPH_MIN}" y="${GLYPH_MIN}" width="${GLYPH_SPAN}" height="${GLYPH_SPAN}" rx="1.5" fill="none" stroke-width="1.7"/>`;
+    return svg16(seams.length > 0 ? `${frame}<path d="${seams.join('')}" fill="none" stroke-width="1.7"/>` : frame);
 }
 
 /** Inline styles for the grid container + each cell — PURE (the workspace applies them). */
