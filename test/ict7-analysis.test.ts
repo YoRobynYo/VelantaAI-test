@@ -136,4 +136,25 @@ describe('ICT7 possible routes analysis', () => {
     expect(analyzeIct7(bearishRoute().slice(0, 37))).toBeNull(); // sweep done, no CHoCH yet
     expect(analyzeIct7([])).toBeNull();
   });
+
+  it('ignores a sweep older than the max age setting (default 30 candles)', () => {
+    const bars = bearishRoute(); // sweep at index 34, last index 45 → age 11
+    expect(analyzeIct7(bars)?.sweepIndex).toBe(34);
+    expect(analyzeIct7(bars, { maxSweepAgeCandles: 11 })?.sweepIndex).toBe(34); // boundary: kept
+    expect(analyzeIct7(bars, { maxSweepAgeCandles: 10 })).toBeNull(); // too old: ignored
+    expect(analyzeIct7(bars, { maxSweepAgeCandles: 0 })).toBeNull();
+  });
+
+  it('with the default age, a route whose sweep is 31+ candles back is not shown', () => {
+    // Pad the tail with flat bars above the target low so the sweep ages out.
+    const bars = bearishRoute();
+    const pad = (count: number) => Array.from({ length: count }, (_, i) => ({
+      time: (bars.length + i) * 60_000,
+      open: 90, high: 91, low: 89, close: 90,
+    }));
+    // last index 45 + 20 pads = 65; sweep age = 65 − 34 = 31 > 30 → ignored by default.
+    expect(analyzeIct7([...bars, ...pad(20)])).toBeNull();
+    // Raising the setting brings the same route back.
+    expect(analyzeIct7([...bars, ...pad(20)], { maxSweepAgeCandles: 31 })?.sweepIndex).toBe(34);
+  });
 });

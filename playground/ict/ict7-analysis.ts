@@ -52,7 +52,11 @@ export interface Ict7AnalysisOptions {
   gaps?: readonly FairValueGap[];
   /** How many recent FVGs to consider. Defaults to the ICT6 window of 60. */
   maxGaps?: number;
+  /** Ignore sweeps older than this many candles before the last bar. Default 30. */
+  maxSweepAgeCandles?: number;
 }
+
+export const ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES = 30;
 
 interface SweepCandidate {
   index: number;
@@ -141,7 +145,14 @@ export function analyzeIct7(
     (event) => event.label === 'CHoCH' && event.kind === 'internal',
   );
   const gaps = options.gaps ?? analyzeFairValueGaps(bars, options.maxGaps ?? 60);
-  const sweeps = findSweeps(bars, swings);
+  const maxSweepAge = Math.max(
+    0,
+    Math.floor(options.maxSweepAgeCandles ?? ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES),
+  );
+  const lastIndex = bars.length - 1;
+  const sweeps = findSweeps(bars, swings).filter(
+    (sweep) => lastIndex - sweep.index <= maxSweepAge,
+  );
   if (sweeps.length === 0 || chochs.length === 0) return null;
 
   // Most recent sweep first: a route must survive to the last closed candle.

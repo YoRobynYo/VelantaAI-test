@@ -26,7 +26,7 @@ import {
 } from './ict4-analysis';
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-analysis';
-import { analyzeIct7, type Ict7Route } from './ict7-analysis';
+import { analyzeIct7, ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES, type Ict7Route } from './ict7-analysis';
 
 export const ICT_LAYER_TYPES = {
     base: 'playground.ict.base',
@@ -113,7 +113,7 @@ function latestUtcDayRange(bars: readonly Ict2Bar[]): CurrentDayRange | undefine
     return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : undefined;
 }
 
-function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayload {
+function calculate(type: IctLayerType, ctx: NativeIndicatorContext, inputs: Record<string, InputValue> = {}): LayerPayload {
     const bars = closedBars(ctx);
     switch (type) {
         case ICT_LAYER_TYPES.base:
@@ -162,7 +162,14 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext): LayerPayloa
         case ICT_LAYER_TYPES.ict6:
             return { kind: 'ict6', gaps: analyzeFairValueGaps(bars as FvgBar[], 60) };
         case ICT_LAYER_TYPES.ict7:
-            return { kind: 'ict7', route: analyzeIct7(bars) };
+            return {
+                kind: 'ict7',
+                route: analyzeIct7(bars, {
+                    maxSweepAgeCandles: typeof inputs.maxSweepAgeCandles === 'number'
+                        ? inputs.maxSweepAgeCandles
+                        : ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
+                }),
+            };
     }
 }
 
@@ -805,55 +812,55 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     const bullish = route.direction === 'bullish';
     const color = bullish ? '#30c88b' : '#f36f78';
     const lastIndex = bars.length - 1;
-    const startX = xAt(args, route.chochIndex);
     const lastX = xAt(args, lastIndex);
     const endX = args.coords.width - 1;
-    const anchorX = Math.max(startX, lastX);
     const targetY = priceY(args, route.targetPrice);
     const invalidationY = priceY(args, route.invalidationPrice);
-    if (![startX, lastX, targetY, invalidationY].every(Number.isFinite)) return;
+    const lastClose = bars[lastIndex]?.close;
+    const lastY = lastClose !== undefined && Number.isFinite(lastClose) ? priceY(args, lastClose) : Number.NaN;
+    if (![lastX, targetY, invalidationY, lastY].every(Number.isFinite)) return;
 
     ctx.save();
     clipPlot(ctx, args);
 
-    // FVG the route returns to (stage 3), drawn as a faint zone.
-    if (route.fvg && route.fvgReturnIndex !== undefined) {
-        const gap = route.fvg;
-        const fvgLeft = xAt(args, gap.confirmedIndex);
-        const fvgRight = xAt(args, route.fvgReturnIndex);
-        const fvgHighY = priceY(args, gap.high);
-        const fvgLowY = priceY(args, gap.low);
-        if ([fvgLeft, fvgRight, fvgHighY, fvgLowY].every(Number.isFinite) && fvgRight > fvgLeft) {
-            const top = Math.min(fvgHighY, fvgLowY);
-            const height = Math.max(1, Math.abs(fvgLowY - fvgHighY));
-            ctx.fillStyle = bullish ? 'rgba(48,200,139,0.14)' : 'rgba(243,111,120,0.14)';
-            ctx.fillRect(fvgLeft, top, fvgRight - fvgLeft, height);
-        }
-    }
+    // Small "1" (sweep) and "2" (CHoCH) markers so the steps can be checked.
+    // These are the only marks over past candles.
+    const stepMarker = (index: number, price: number, text: string, above: boolean) => {
+        const x = xAt(args, index);
+        const y = priceY(args, price);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y + (above ? -12 : 12), 8, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(10,15,25,0.92)';
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, y + (above ? -12 : 12));
+        ctx.restore();
+    };
+    stepMarker(route.sweepIndex, route.sweepWickPrice, '1', route.sweepSide === 'high');
+    stepMarker(route.chochIndex, route.chochPrice, '2', route.direction === 'bullish');
 
-    // Dashed route from the CHoCH right of the last candle to the target level.
+    // Dashed route starting at the last candle, right of it to the target level.
+    // Nothing is drawn over past candles.
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
-    ctx.moveTo(anchorX, targetY);
+    ctx.moveTo(lastX, lastY);
     ctx.lineTo(endX, targetY);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(anchorX, invalidationY);
+    ctx.moveTo(lastX, lastY);
     ctx.lineTo(endX, invalidationY);
     ctx.stroke();
     ctx.setLineDash([]);
-
-    // Route polyline: CHoCH → last candle → target.
-    const chochY = priceY(args, route.chochPrice);
-    const lastClose = bars[lastIndex]?.close;
-    const lastY = lastClose !== undefined && Number.isFinite(lastClose) ? priceY(args, lastClose) : chochY;
-    ctx.beginPath();
-    ctx.moveTo(startX, chochY);
-    ctx.lineTo(anchorX, lastY);
-    ctx.lineTo(endX, targetY);
-    ctx.stroke();
 
     // Target / invalidation markers.
     const marker = (y: number, label: string, text: string) => {
@@ -881,14 +888,14 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(10,15,25,0.9)';
     const stageText = `Possible route — ${route.stage} of 3`;
-    ctx.strokeText(stageText, anchorX + 6, labelY);
+    ctx.strokeText(stageText, lastX + 6, labelY);
     ctx.fillStyle = color;
-    ctx.fillText(stageText, anchorX + 6, labelY);
+    ctx.fillText(stageText, lastX + 6, labelY);
     ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = 'rgba(220,228,240,0.85)';
     const disclaimer = 'Test scenario, not a prediction';
-    ctx.strokeText(disclaimer, anchorX + 6, labelY - 16);
-    ctx.fillText(disclaimer, anchorX + 6, labelY - 16);
+    ctx.strokeText(disclaimer, lastX + 6, labelY - 16);
+    ctx.fillText(disclaimer, lastX + 6, labelY - 16);
     ctx.restore();
 
     ctx.restore();
@@ -983,7 +990,7 @@ class IctIndicator implements NativeIndicator {
 
     private recompute(): void {
         if (!this.ctx) return;
-        this.ctx.pushData(calculate(this.type, this.ctx));
+        this.ctx.pushData(calculate(this.type, this.ctx, this.inputs));
     }
 }
 
@@ -1009,8 +1016,20 @@ export function registerIctLayers(): void {
             overlay: true,
             legend: false,
             catalog: false,
-            inputsSchema: () => [],
-            defaultInputs: () => ({}),
+            inputsSchema: () => type === ICT_LAYER_TYPES.ict7
+                ? [{
+                    key: 'maxSweepAgeCandles',
+                    title: 'Max sweep age (candles)',
+                    type: 'int',
+                    defval: ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
+                    min: 0,
+                    max: 500,
+                    step: 1,
+                }]
+                : [],
+            defaultInputs: () => type === ICT_LAYER_TYPES.ict7
+                ? { maxSweepAgeCandles: ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES }
+                : {},
             create: () => new IctIndicator(type),
         };
         registerNativeIndicator(descriptor);
