@@ -51,7 +51,7 @@ registerIct7LearnPanel();
 registerTradeTicket();
 
 const ws = new VelaWorkspace('#chart', {
-    layout: false, // SINGLE-CHART mode: one cell, no layout picker, no sync switches
+    layout: '1', // opens as one chart; the layout picker (after ICT Layers) adds 2–8 screens
     symbol: 'BTCUSDT', // bare = first declared provider (binance); 'coinbase:BTC-USD' pins a venue
     timeframe: '60',
     live: true,
@@ -70,7 +70,7 @@ const ws = new VelaWorkspace('#chart', {
     // Pin ICT Layers as its own top-bar dropdown after Undo/Redo; it is not part of the
     // built-in indicator picker or the generic actions overflow.
     topbar: {
-        left: ['symbol', 'compare', 'timeframes', 'style', 'layout', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers'],
+        left: ['symbol', 'compare', 'timeframes', 'style', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers', 'layout'],
         right: ['actions', 'alerts', 'panels', 'screenshot', 'fullscreen'],
     },
     // No script manifest: the indicators dialog lists the built-in catalog only. Scripts
