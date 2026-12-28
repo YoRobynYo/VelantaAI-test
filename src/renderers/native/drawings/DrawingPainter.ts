@@ -1400,12 +1400,17 @@ export class DrawingPainter {
         if (marketY == null) return;
         const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
         level(marketY, marketColor);
-        // Vertical line joins the rings for the active levels + entry (demo draw()).
+        // Vertical line joins the rings. Rings/tags are pushed apart when zoomed out, so the
+        // spine uses the de-overlapped tag Ys; the dotted lines above stay at true prices.
+        const tagYs = d.ticketPlanTagYs(proj);
         const ys = [marketY];
-        if (d.ticketPlanLevelActive(1)) ys.push(points[1]![1]);
-        if (d.ticketPlanLevelActive(2)) ys.push(points[2]![1]);
+        const stopY = tagYs.get('stop');
+        if (d.ticketPlanLevelActive(1) && stopY !== undefined) ys.push(stopY);
+        const targetY = tagYs.get('target');
+        if (d.ticketPlanLevelActive(2) && targetY !== undefined) ys.push(targetY);
         for (let lvl = 0; lvl < extraCount; lvl += 1) {
-            if (d.ticketPlanExtraActive(lvl) && points[3 + lvl]) ys.push(points[3 + lvl]![1]);
+            const extraY = tagYs.get(`extra${lvl}`);
+            if (d.ticketPlanExtraActive(lvl) && extraY !== undefined) ys.push(extraY);
         }
         if (ys.length < 2) return;
         const x = ticketPlanRowLayout(proj.width).spineX;
@@ -1587,14 +1592,18 @@ private paintTicketPlanExtraButton(ctx: CanvasRenderingContext2D, d: PositionToo
         };
         const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
         const x = ticketPlanRowLayout(proj.width).spineX;
-        // Rings sit at the true level prices (demo ring()); TP/SL rings only when active.
-        if (d.ticketPlanLevelActive(2)) node([x, points[2]![1]], d.profitColor);
+        // Rings move with their tags (pushed apart when zoomed out); dotted lines stay true.
+        const tagYs = d.ticketPlanTagYs(proj);
+        const targetY = tagYs.get('target');
+        if (d.ticketPlanLevelActive(2) && targetY !== undefined) node([x, targetY], d.profitColor);
         const extraCount = d.ticketPlanExtraTargets?.length ?? 0;
         for (let level = 0; level < extraCount; level += 1) {
-            if (d.ticketPlanExtraActive(level) && points[3 + level]) node([x, points[3 + level]![1]], d.profitColor);
+            const extraY = tagYs.get(`extra${level}`);
+            if (d.ticketPlanExtraActive(level) && extraY !== undefined) node([x, extraY], d.profitColor);
         }
         node([x, marketY], marketColor, true);
-        if (d.ticketPlanLevelActive(1)) node([x, points[1]![1]], d.lossColor);
+        const stopY = tagYs.get('stop');
+        if (d.ticketPlanLevelActive(1) && stopY !== undefined) node([x, stopY], d.lossColor);
     }
 
     /** Pixel geometry of a filled position's progress: the fill bar's x (`fx`), the newest or

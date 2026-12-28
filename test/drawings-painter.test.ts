@@ -201,7 +201,10 @@ describe('DrawingPainter position tool handles', () => {
         ]);
         // Entry pill/tag and both long tags share the same right edge (plotWidth 200).
         expect(positions[0]!.x).toBeLessThan(positions[1]!.x);
-        expect(overlay.segments()).toContainEqual({ x1: 114, y1: 30, x2: 114, y2: 60 }); // true-price spine right of the tags (~80px from axis) joins TP/entry/SL rings
+        // Zoomed out, the true prices (TP y30, SL y60) are only 15px from Market (y45), so the
+        // tags/rings are pushed apart to a 1px edge gap (centres y26/y64); dotted lines stay true.
+        expect(overlay.segments()).toContainEqual({ x1: 0, y1: 30, x2: 200, y2: 30 }); // TP dotted guide at its true price
+        expect(overlay.segments()).toContainEqual({ x1: 114, y1: 26, x2: 114, y2: 64 }); // spine joins the pushed-apart TP/entry/SL rings
     });
 
     it('mirrors Sell levels and uses red Market with orange SL and green TP price-axis tags', () => {
@@ -253,7 +256,9 @@ describe('DrawingPainter position tool handles', () => {
 
         new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme, { dragged: 'position' });
         // The spine is painted by paintAll; capture it before the axis-tag pass below.
-        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 114 && y1 === 45 && x2 === 114 && y2 === 55)).toBe(true);
+        // Dragged SL (true y55) is only 10px below Market (y45), so its tag/ring is pushed to
+        // a 1px edge gap below the entry row (centre y64); the dotted SL line stays at y55.
+        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 114 && y1 === 45 && x2 === 114 && y2 === 64)).toBe(true);
         new DrawingPainter().paintAxisTags(ctx, [d], fakeProjector(), theme, () => '');
 
         expect(fills()).toHaveLength(1); // only the dragged SL zone is shaded

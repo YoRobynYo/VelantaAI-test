@@ -182,6 +182,47 @@ export function ticketPlanMarkerLayout(plotWidth: number): { stubStart: number; 
     return { stubStart, buyX, stopX: layout.spineX, targetX: layout.spineX };
 }
 
+/** Minimum edge-to-edge gap between stacked preview rows (tags, minus circles, rings). */
+export const TICKET_PLAN_MIN_TAG_GAP = 1;
+
+/** One row's desired centre Y (true price, or the idle 1px-from-entry position) plus its
+ *  half-height including borders/minus circles. `side` is -1 above entry, +1 below. */
+export interface TicketPlanTagPlacement {
+    key: string;
+    side: -1 | 1;
+    desiredY: number;
+    halfHeight: number;
+}
+
+/**
+ * Push preview tags apart so rows never overlap, measured edge-to-edge (including borders
+ * and minus circles). The entry row stays centred on Market; on each side the rows stack
+ * outward — the nearest row keeps at least 1px from the entry, each further row at least
+ * 1px beyond the previous. Rows already further apart stay at their true prices. Returns
+ * centre Ys keyed by placement key. Pure pixel math, recomputed on every paint/hit-test,
+ * so it applies on first load and after every zoom, scroll, resize and price update.
+ */
+export function ticketPlanDeoverlappedYs(
+    entryY: number,
+    entryHalfHeight: number,
+    placements: ReadonlyArray<TicketPlanTagPlacement>,
+): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const side of [-1, 1] as const) {
+        const rows = placements.filter((p) => p.side === side).sort((a, b) => Math.abs(a.desiredY - entryY) - Math.abs(b.desiredY - entryY));
+        let cursorEdge = entryY + side * entryHalfHeight; // nearest edge of the last placed row
+        for (const row of rows) {
+            const minCenter = side < 0
+                ? cursorEdge - TICKET_PLAN_MIN_TAG_GAP - row.halfHeight
+                : cursorEdge + TICKET_PLAN_MIN_TAG_GAP + row.halfHeight;
+            const y = side < 0 ? Math.min(row.desiredY, minCenter) : Math.max(row.desiredY, minCenter);
+            out.set(row.key, y);
+            cursorEdge = y + side * row.halfHeight;
+        }
+    }
+    return out;
+}
+
 export class PositionTool extends Drawing {
     readonly type = 'position' as const;
 
@@ -641,14 +682,12 @@ export class PositionTool extends Drawing {
         return pts;
     }
 
-    /** The screen-space y for a ticket's TP/SL tag. Until that handle is moved, keep it a
-     *  fixed pixel distance from Market; afterwards it follows the handle's actual price. */
-    ticketPlanButtonY(index: 1 | 2, proj: Projector): number | null {
+    /** Desired (pre-de-overlap) centre Y for a level tag: true price when active/moved,
+     *  else the fixed idle offset from Market (1px edge gap, extras stacked beyond). */
+    private ticketPlanDesiredY(index: 1 | 2, proj: Projector): number | null {
         const anchor = this.anchors[index];
         const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
         if (levelY == null || !this.dragHandlesOnly) return levelY;
-        // A ticked (long) tag centres on its own dotted price line; only the small idle
-        // tags float at a fixed distance from Market until dragged.
         if (this.ticketPlanLevelActive(index)) return levelY;
         const moved = index === 1 ? this.ticketPlanStopMoved : this.ticketPlanTargetMoved;
         if (moved) return levelY;
@@ -660,9 +699,7 @@ export class PositionTool extends Drawing {
         return marketY + (aboveMarket ? -TICKET_PLAN_IDLE_BUTTON_OFFSET : TICKET_PLAN_IDLE_BUTTON_OFFSET);
     }
 
-    /** Y for extra TP `level`'s tag: on its own price line once active/moved, else stacked
-     *  above the idle TP tag (1px gaps) so the small buttons move with Market together. */
-    ticketPlanExtraButtonY(level: number, proj: Projector): number | null {
+    private ticketPlanExtraDesiredY(level: number, proj: Projector): number | null {
         const anchor = this.anchors[3 + level];
         const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
         if (levelY == null || !this.dragHandlesOnly) return levelY;
@@ -672,9 +709,58 @@ export class PositionTool extends Drawing {
         const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
         if (marketY == null) return levelY;
         const isLong = this.directionLabel() === 'LONG';
-        // Idle stack on the profit side: main TP at offset 19, TP2 at +19 (1px gap), TP3 next…
         const offset = TICKET_PLAN_IDLE_BUTTON_OFFSET + (level + 1) * (TICKET_PLAN_LEVEL_BUTTON_HEIGHT + TICKET_PLAN_IDLE_TAG_GAP);
         return marketY + (isLong ? -offset : offset);
+    }
+
+    /** De-overlapped centre Ys for every level tag (SL, TP, extras), keyed `stop`/`target`/
+     *  `extraN`. Entry stays at Market. Only tags/minus/rings use these; dotted lines, axis
+     *  labels and USD amounts stay at the true prices. */
+    ticketPlanTagYs(proj: Projector): Map<string, number> {
+        const out = new Map<string, number>();
+        if (!this.dragHandlesOnly) return out;
+        const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+        if (marketY == null) return out;
+        const isLong = this.directionLabel() === 'LONG';
+        const placements: TicketPlanTagPlacement[] = [];
+        const add = (key: string, desiredY: number | null, active: boolean): void => {
+            if (desiredY == null) return;
+            // Edge extent measured from the painted geometry: tag height 18 (half 9, border
+            // centred on the edge) and minus-circle radius 9 for long tags.
+            const halfHeight = active
+                ? Math.max(TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, TICKET_PLAN_MINUS_RADIUS)
+                : TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2;
+            placements.push({ key, side: desiredY >= marketY ? 1 : -1, desiredY, halfHeight });
+        };
+        add('stop', this.ticketPlanDesiredY(1, proj), this.ticketPlanLevelActive(1));
+        add('target', this.ticketPlanDesiredY(2, proj), this.ticketPlanLevelActive(2));
+        const extras = this.ticketPlanExtraTargets ?? [];
+        for (let level = 0; level < extras.length; level += 1) {
+            add(`extra${level}`, this.ticketPlanExtraDesiredY(level, proj), this.ticketPlanExtraActive(level));
+        }
+        void isLong;
+        const entryHalf = Math.max(TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2, TICKET_PLAN_MINUS_RADIUS);
+        return ticketPlanDeoverlappedYs(marketY, entryHalf, placements);
+    }
+
+    /** The screen-space y for a ticket's TP/SL tag. Until that handle is moved, keep it a
+     *  fixed pixel distance from Market; afterwards it follows the handle's actual price. */
+    ticketPlanButtonY(index: 1 | 2, proj: Projector): number | null {
+        if (!this.dragHandlesOnly) {
+            const anchor = this.anchors[index];
+            return anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        }
+        return this.ticketPlanTagYs(proj).get(index === 1 ? 'stop' : 'target') ?? this.ticketPlanDesiredY(index, proj);
+    }
+
+    /** Y for extra TP `level`'s tag: on its own price line once active/moved, else stacked
+     *  above the idle TP tag (1px gaps) so the small buttons move with Market together. */
+    ticketPlanExtraButtonY(level: number, proj: Projector): number | null {
+        if (!this.dragHandlesOnly) {
+            const anchor = this.anchors[3 + level];
+            return anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        }
+        return this.ticketPlanTagYs(proj).get(`extra${level}`) ?? this.ticketPlanExtraDesiredY(level, proj);
     }
 
     /** Whether a level tag is shown long (ticked in the panel or dragged on the chart). */

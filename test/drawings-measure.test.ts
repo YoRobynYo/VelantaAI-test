@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createDrawing, deserializeDrawing, MeasureBox, PositionTool, formatDuration, type Projector } from '../src/core/drawings';
-import { TICKET_PLAN_IDLE_BUTTON_OFFSET, TICKET_PLAN_LEVEL_BUTTON_HEIGHT, TICKET_PLAN_LEVEL_BUTTON_WIDTH, ticketPlanEntryTagWidth, ticketPlanLevelButtonRect, ticketPlanRowLayout, ticketPlanTagRect } from '../src/core/drawings/types/PositionTool';
+import { TICKET_PLAN_IDLE_BUTTON_OFFSET, TICKET_PLAN_LEVEL_BUTTON_HEIGHT, TICKET_PLAN_LEVEL_BUTTON_WIDTH, ticketPlanDeoverlappedYs, ticketPlanEntryTagWidth, ticketPlanLevelButtonRect, ticketPlanRowLayout, ticketPlanTagRect, type TicketPlanTagPlacement } from '../src/core/drawings/types/PositionTool';
 
 const HR = 3600000;
 
@@ -182,6 +182,58 @@ describe('drawings/position tools', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 60 }, { time: 10 * HR, price: 30 }] })!;
         expect((d as PositionTool).directionLabel()).toBe('SHORT');
         expect((d as PositionTool).rr()).toBeCloseTo(2, 6); // |30−50| / |50−60| = 20/10
+    });
+
+    it('zoomed out, active TP/SL tags are pushed to a 1px edge gap from Market (entry stays centred)', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market y45; true TP y30 and SL y60 are only 15px away
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        // Entry half-height 9 (badge/minus), tag half-height 9: centres must be >= 19px out.
+        expect(d.ticketPlanButtonY(2, proj)).toBe(26); // TP pushed up: 26+9=35, entry top 36 → 1px gap
+        expect(d.ticketPlanButtonY(1, proj)).toBe(64); // SL pushed down: 64-9=55, entry bottom 54 → 1px gap
+        expect([...d.ticketPlanTagYs(proj).values()].sort((a, b) => a - b)).toEqual([26, 64]);
+    });
+
+    it('levels already further than the minimum gap stay at their true prices', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const far: Projector = { ...proj, yOf: (price, paneId) => (paneId === 'price' ? 200 - price * 2 : null) };
+        // Market y90, TP y60, SL y120 — 30px each side, no pushing needed.
+        expect(d.ticketPlanButtonY(2, far)).toBe(60);
+        expect(d.ticketPlanButtonY(1, far)).toBe(120);
+    });
+
+    it('extra TP levels stack 1px beyond the previous row when zoomed out', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market y45
+        d.ticketPlanTargetActive = true;
+        d.ticketPlanExtraTargets = [
+            { moved: true, active: true, invalid: false },
+            { moved: true, active: true, invalid: false },
+        ];
+        d.anchors.push({ time: 15 * HR, price: 58 }, { time: 20 * HR, price: 56 });
+        // True Ys: TP 30, TP2 42, TP3 44 — all squeezed. Rows stack outward in distance
+        // order from Market (45), each 1px beyond the previous: TP3 (nearest) centre 26,
+        // TP2 centre 7, TP centre -12. Edge gaps are exactly 1px throughout.
+        expect(d.ticketPlanExtraButtonY(1, proj)).toBe(26);
+        expect(d.ticketPlanExtraButtonY(0, proj)).toBe(7);
+        expect(d.ticketPlanButtonY(2, proj)).toBe(-12);
+        // Pure layout: nearer rows keep their true price, farther rows stack beyond them.
+        const placements: TicketPlanTagPlacement[] = [
+            { key: 'outer', side: -1, desiredY: 10, halfHeight: 9 },
+            { key: 'inner', side: -1, desiredY: 20, halfHeight: 9 },
+            { key: 'below', side: 1, desiredY: 60, halfHeight: 9 },
+        ];
+        const ys = ticketPlanDeoverlappedYs(45, 9, placements);
+        expect(ys.get('inner')).toBe(20); // nearest row, already clear of the entry: untouched
+        expect(ys.get('outer')).toBe(1); // pushed 1px beyond the inner row (edge 11 → bottom edge 10)
+        expect(ys.get('below')).toBe(64); // pushed 1px below the entry row
     });
 
     it('direction is purely geometric — the same tool reads SHORT when the target is below the entry', () => {
