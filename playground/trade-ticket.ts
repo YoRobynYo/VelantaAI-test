@@ -721,14 +721,19 @@ export function registerTradeTicket(): () => void {
                 if (!activeChart) return;
                 const symbol = ctx.symbol;
                 const existing = findPlan(symbol);
-                const stopMoved = movedState?.stop ?? (existing?.props?.ticketPlanStopMoved === true);
-                const targetMoved = movedState?.target ?? (existing?.props?.ticketPlanTargetMoved === true);
+                let stopMoved = movedState?.stop ?? (existing?.props?.ticketPlanStopMoved === true);
+                let targetMoved = movedState?.target ?? (existing?.props?.ticketPlanTargetMoved === true);
                 const planPosition = account.position?.symbol === symbol ? account.position : null;
+                // An unticked level (preview flag cleared by minus/untick) loses its price:
+                // it returns to the small grey button 1px from the entry tag, so its moved
+                // flag must clear too — otherwise `moved` alone would keep it long at price.
                 const stopActive = planPosition ? true : activeState?.stop ?? previewStopActive ?? (existing?.props?.ticketPlanStopActive === true || stopMoved);
                 const targetActive = planPosition ? true : activeState?.target ?? previewTargetActive ?? (existing?.props?.ticketPlanTargetActive === true || targetMoved);
                 if (!planPosition) {
                     previewStopActive = stopActive;
                     previewTargetActive = targetActive;
+                    if (!stopActive) stopMoved = false;
+                    if (!targetActive) targetMoved = false;
                 }
                 // A preview follows the panel side. Inferring it from the TP direction flips
                 // Buy/Sell whenever TP sits on its correct side, flagging valid levels invalid.
