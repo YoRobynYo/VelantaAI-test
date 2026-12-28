@@ -847,40 +847,103 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     stepMarker(route.sweepIndex, route.sweepWickPrice, '1', route.sweepSide === 'high');
     stepMarker(route.chochIndex, route.chochPrice, '2', route.direction === 'bullish');
 
-    // Dashed route starting at the last candle, right of it to the target level.
-    // Nothing is drawn over past candles.
+    // FVG that step 3 is waiting for: shade its price band ahead of the
+    // last candle while the route is still at stage 2.
+    if (route.stage === 2 && route.fvg) {
+        const fvgHighY = priceY(args, route.fvg.high);
+        const fvgLowY = priceY(args, route.fvg.low);
+        if (Number.isFinite(fvgHighY) && Number.isFinite(fvgLowY) && endX > lastX) {
+            const top = Math.min(fvgHighY, fvgLowY);
+            const height = Math.max(1, Math.abs(fvgLowY - fvgHighY));
+            ctx.save();
+            ctx.fillStyle = bullish ? 'rgba(48,200,139,0.16)' : 'rgba(243,111,120,0.16)';
+            ctx.fillRect(lastX, top, endX - lastX, height);
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.9;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(lastX, top + 0.5);
+            ctx.lineTo(endX, top + 0.5);
+            ctx.moveTo(lastX, top + height - 0.5);
+            ctx.lineTo(endX, top + height - 0.5);
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    // Target and invalidation are flat horizontal lines at their prices,
+    // starting at the last candle. Nothing sloped is drawn to invalidation.
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lastX, targetY);
+    ctx.lineTo(endX, targetY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(lastX, invalidationY);
+    ctx.lineTo(endX, invalidationY);
+    ctx.stroke();
+    ctx.restore();
+
+    // The one sloped dashed route: last candle to the target level, with an
+    // arrowhead and the direction word. Nothing is drawn over past candles.
+    const routeEndX = Math.min(endX, Math.max(lastX + 24, endX - 28));
+    ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(lastX, lastY);
-    ctx.lineTo(endX, targetY);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(lastX, lastY);
-    ctx.lineTo(endX, invalidationY);
+    ctx.lineTo(routeEndX, targetY);
     ctx.stroke();
     ctx.setLineDash([]);
+    if (routeEndX > lastX + 8) {
+        const angle = Math.atan2(targetY - lastY, routeEndX - lastX);
+        const wing = 10;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(routeEndX, targetY);
+        ctx.lineTo(routeEndX - wing * Math.cos(angle - Math.PI / 6), targetY - wing * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(routeEndX - wing * Math.cos(angle + Math.PI / 6), targetY - wing * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = '700 12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+        const word = bullish ? 'UP' : 'DOWN';
+        const midX = (lastX + routeEndX) / 2;
+        const midY = (lastY + targetY) / 2;
+        ctx.strokeText(word, midX, midY - 6);
+        ctx.fillStyle = color;
+        ctx.fillText(word, midX, midY - 6);
+    }
+    ctx.restore();
 
-    // Target / invalidation markers.
-    const marker = (y: number, label: string, text: string) => {
+    // Target / invalidation labels just above their flat lines.
+    const marker = (y: number, text: string) => {
         ctx.save();
         ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
+        ctx.textBaseline = 'bottom';
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(10,15,25,0.9)';
-        ctx.strokeText(text, endX - 6, y);
+        ctx.strokeText(text, endX - 6, y - 4);
         ctx.fillStyle = color;
-        ctx.fillText(text, endX - 6, y);
+        ctx.fillText(text, endX - 6, y - 4);
         ctx.restore();
-        void label;
     };
-    marker(targetY, 'target', `Target ${route.targetPrice}`);
-    marker(invalidationY, 'invalidation', `Invalidation ${route.invalidationPrice}`);
+    marker(targetY, `Target ${route.targetPrice}`);
+    marker(invalidationY, `Invalidation ${route.invalidationPrice}`);
 
-    // Stage + disclaimer near the last candle.
-    const labelY = Math.min(targetY, invalidationY, lastY) - 14;
+    // Stage + disclaimer near the last candle, clamped inside the chart.
+    const labelY = Math.max(
+        args.bounds.top + 34,
+        Math.min(Math.min(targetY, invalidationY, lastY) - 14, args.bounds.top + args.bounds.height - 20),
+    );
     ctx.save();
     ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'left';
@@ -888,14 +951,19 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(10,15,25,0.9)';
     const stageText = `Possible route — ${route.stage} of 3`;
-    ctx.strokeText(stageText, lastX + 6, labelY);
+    const stageWidth = ctx.measureText(stageText).width;
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const disclaimer = 'Test scenario, not a prediction';
+    const labelWidth = Math.max(stageWidth, ctx.measureText(disclaimer).width);
+    const titleX = Math.max(6, Math.min(lastX + 6, endX - 6 - labelWidth));
+    ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.strokeText(stageText, titleX, labelY);
     ctx.fillStyle = color;
-    ctx.fillText(stageText, lastX + 6, labelY);
+    ctx.fillText(stageText, titleX, labelY);
     ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = 'rgba(220,228,240,0.85)';
-    const disclaimer = 'Test scenario, not a prediction';
-    ctx.strokeText(disclaimer, lastX + 6, labelY - 16);
-    ctx.fillText(disclaimer, lastX + 6, labelY - 16);
+    ctx.strokeText(disclaimer, titleX, labelY - 16);
+    ctx.fillText(disclaimer, titleX, labelY - 16);
     ctx.restore();
 
     ctx.restore();
