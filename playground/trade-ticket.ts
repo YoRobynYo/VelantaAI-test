@@ -5,6 +5,7 @@ import type { SerializedDrawing } from '../src/core/drawings/Drawing';
 import { textOf } from '../src/core/i18n/text';
 import { timeframeToMs } from '../src/data/timeframe';
 import type { DockedStrip, SidePanelHandle, WidgetContext } from '../src/widget/contributions';
+import type { WorkspaceWidgetContext } from '../src/workspace/context';
 import {
     cancelPaperOrder,
     closePaperPosition,
@@ -414,6 +415,11 @@ export function registerTradeTicket(): () => void {
             let side: 'buy' | 'sell' = 'buy';
             let lastBar: OHLCV | null = null;
             let activeChart: Vela | null = null;
+            // One live price per symbol, shared by every chart showing that symbol: in
+            // multi-screen, each cell's own last bar can land a moment apart (different
+            // timeframes), so the Market tags disagreed. Every bound chart feeds this
+            // cache and the preview always reads the newest value for the symbol.
+            const livePrices = new Map<string, { close: number; time: number }>();
             let offBar: (() => void) | undefined;
             let offMarket: (() => void) | undefined;
             let offDrawingEdit: (() => void) | undefined;
@@ -434,9 +440,23 @@ export function registerTradeTicket(): () => void {
             let extraTpRowEls: Array<{ on: HTMLInputElement; pct: HTMLInputElement; price: HTMLInputElement }> = [];
 
             const entryPrice = (): number | undefined => typeInput.value === 'market' ? lastBar?.close : readNumber(entryInput);
-            const accountMark = (): number | undefined => account.position?.symbol === ctx.symbol ? lastBar?.close : undefined;
+            /** The one shared live close for `symbol` — the newest bar any bound chart saw. */
+            const livePriceFor = (symbol: string): number | undefined => {
+                const cached = livePrices.get(symbol);
+                if (cached) return cached.close;
+                return symbol === ctx.symbol ? lastBar?.close : undefined;
+            };
+            const accountMark = (): number | undefined => account.position?.symbol === ctx.symbol ? livePriceFor(ctx.symbol) : undefined;
             const drawings = (): SerializedDrawing[] => activeChart?.drawings.all() ?? [];
             const findPlan = (symbol = ctx.symbol): SerializedDrawing | undefined => findPositionPlan(drawings(), symbol);
+            // Every chart in the shell: the workspace context lists all cells (the
+            // single-chart widget context has no `cells`, so it degrades to the active
+            // chart alone). Used to keep the preview on the selected chart only and to
+            // feed the shared live price from every same-symbol chart.
+            const allCharts = (): Vela[] => {
+                const cells = (ctx as WorkspaceWidgetContext).cells;
+                return Array.isArray(cells) && cells.length > 0 ? cells.map((c) => c.chart) : (activeChart ? [activeChart] : []);
+            };
             const planProps = (drawing: SerializedDrawing | undefined): Record<string, unknown> => drawing?.props ?? {};
             const levelInvalid = (sideValue: 'buy' | 'sell', entry: number, level: 'stopLoss' | 'takeProfit', price: number): boolean => {
                 try {
@@ -786,7 +806,9 @@ export function registerTradeTicket(): () => void {
                     ticketPlanTargetInvalid: targetInvalid,
                     ...(extraMeta.length ? { ticketPlanExtraTargets: extraMeta } : {}),
                     ticketPlanOrderTypeLabel: typeInput.value === 'limit' ? 'Limit' : 'Market',
-                    priceLinePrice: lastBar?.close ?? levels.entry,
+                    // The Market tag shows the ONE live price shared by every chart of
+                    // this symbol — never this cell's own (possibly stale) last bar.
+                    priceLinePrice: livePriceFor(symbol) ?? levels.entry,
                     plannedQuantity: quantity,
                     profitColor: TARGET_COLOR,
                     lossColor: STOP_COLOR,
@@ -812,6 +834,11 @@ export function registerTradeTicket(): () => void {
                         });
                         planDrawingId = drawing?.id ?? null;
                     }
+                    // The preview paints over everything else on the chart — ICT labels
+                    // and lines included — so candle names never cover the Buy/Sell
+                    // button or tags. (Re-raised on every write: a user reorder can
+                    // demote it between writes.)
+                    if (planDrawingId) activeChart.drawings.bringToFront(planDrawingId);
                     for (const drawing of drawings()) {
                         if (isPositionPlan(drawing) && drawing.text?.value !== positionPlanLabel(symbol)) {
                             activeChart.drawings.show(drawing.id, false);
@@ -1243,10 +1270,23 @@ export function registerTradeTicket(): () => void {
                     offDrawingRemoved?.();
                     offDrawingHistory?.();
                     activeChart = chart;
+                    // The preview belongs to the SELECTED chart only: hide plan copies
+                    // on every OTHER chart (drawings persist per cell, and stale copies
+                    // restored on cells the panel never bound to would otherwise show
+                    // forever). This runs AFTER the old chart's handlers are off —
+                    // hiding while still bound would fire a drawing edit that re-syncs
+                    // (and re-shows) the plan there.
+                    for (const other of allCharts()) {
+                        if (other === chart) continue;
+                        for (const drawing of other.drawings.all()) {
+                            if (isPositionPlan(drawing)) other.drawings.show(drawing.id, false);
+                        }
+                    }
                     lastBar = null;
                     offBar = chart.on('bar', (bar) => {
                         if (activeChart !== chart || !Number.isFinite(bar.close) || bar.close <= 0) return;
                         lastBar = bar;
+                        livePrices.set(ctx.symbol, { close: bar.close, time: bar.time });
                         const previousPosition = account.position;
                         const previousPending = account.pending;
                         account = updatePaperAccountOnBar(account, ctx.symbol, bar);
@@ -1256,9 +1296,24 @@ export function registerTradeTicket(): () => void {
                         render();
                     });
                     lastBar = chart.getLatestBar();
+                    // Seed/refresh the ONE shared live price from every same-symbol
+                    // chart, newest bar winning — so the Market tag reads the same
+                    // everywhere, whichever chart happens to tick last.
+                    for (const other of allCharts()) {
+                        const symbol = (ctx as WorkspaceWidgetContext).cells?.find((c) => c.chart === other)?.symbol
+                            ?? (other === chart ? ctx.symbol : undefined);
+                        if (!symbol) continue;
+                        const bar = other === chart ? lastBar : other.getLatestBar();
+                        if (!bar || !Number.isFinite(bar.close) || bar.close <= 0) continue;
+                        const cached = livePrices.get(symbol);
+                        if (!cached || bar.time >= cached.time) livePrices.set(symbol, { close: bar.close, time: bar.time });
+                    }
                     offMarket = chart.on('market:changed', (event) => {
                         if (activeChart !== chart) return;
                         lastBar = chart.getLatestBar();
+                        if (lastBar && Number.isFinite(lastBar.close) && lastBar.close > 0) {
+                            livePrices.set(event.symbol, { close: lastBar.close, time: lastBar.time });
+                        }
                         planDrawingId = null;
                         knownPlanLevels = null;
                         knownPlanTimes = null;
