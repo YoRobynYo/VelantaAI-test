@@ -24,6 +24,7 @@ import { registerPlaygroundDrawings } from './custom-drawings';
 import { defineDrawing } from '../src/plugin';
 import { registerIctLayers } from './ict/layers';
 import { registerIctMenu } from './ict/menu';
+import { registerIct7LearnPanel } from './ict/ict7-learn-panel';
 import { registerTradeTicket } from './trade-ticket';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
@@ -46,6 +47,7 @@ const sessionProvider = new SyntheticSessionProvider();
 // Register the chart-scoped ICT menu and renderer channels before the workspace mounts.
 registerIctLayers();
 registerIctMenu();
+registerIct7LearnPanel();
 registerTradeTicket();
 
 const ws = new VelaWorkspace('#chart', {

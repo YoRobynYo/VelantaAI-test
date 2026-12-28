@@ -27,6 +27,13 @@ import {
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-analysis';
 import { analyzeIct7, ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES, type Ict7Route } from './ict7-analysis';
+import {
+    getIct7LearnController,
+    onIct7LearnChanged,
+    setIct7LearnPanelState,
+    type Ict7LearnController,
+} from './ict7-learn-panel';
+import type { Ict7LearnStep } from './ict7-learn';
 
 export const ICT_LAYER_TYPES = {
     base: 'playground.ict.base',
@@ -69,7 +76,13 @@ type LayerPayload =
     | { kind: 'ict4'; patterns: PatternMark[] }
     | { kind: 'ict5'; blocks: ReferenceOrderBlock[]; structure: StructureAnalysis }
     | { kind: 'ict6'; gaps: FairValueGap[] }
-    | { kind: 'ict7'; route: Ict7Route | null };
+    | {
+        kind: 'ict7';
+        route: Ict7Route | null;
+        learnCursorIndex?: number;
+        learnStep?: Ict7LearnStep | null;
+        learnPhase?: string;
+    };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
 const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
@@ -161,15 +174,36 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext, inputs: Reco
         }
         case ICT_LAYER_TYPES.ict6:
             return { kind: 'ict6', gaps: analyzeFairValueGaps(bars as FvgBar[], 60) };
-        case ICT_LAYER_TYPES.ict7:
+        case ICT_LAYER_TYPES.ict7: {
+            const maxSweepAgeCandles = typeof inputs.maxSweepAgeCandles === 'number'
+                ? inputs.maxSweepAgeCandles
+                : ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES;
+            const learnMode = inputs.learnMode === true;
+            setIct7LearnPanelState({
+                active: learnMode,
+                bars,
+                maxSweepAgeCandles,
+            });
+            if (learnMode) {
+                const controller = getIct7LearnController();
+                if (controller) {
+                    return {
+                        kind: 'ict7',
+                        route: controller.route,
+                        learnCursorIndex: controller.state.cursorIndex,
+                        learnStep: controller.state.step,
+                        learnPhase: controller.state.phase,
+                    };
+                }
+                return { kind: 'ict7', route: null, learnCursorIndex: 0, learnStep: null, learnPhase: 'ready' };
+            }
             return {
                 kind: 'ict7',
                 route: analyzeIct7(bars, {
-                    maxSweepAgeCandles: typeof inputs.maxSweepAgeCandles === 'number'
-                        ? inputs.maxSweepAgeCandles
-                        : ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
+                    maxSweepAgeCandles,
                 }),
             };
+        }
     }
 }
 
@@ -806,12 +840,63 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
 
 function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
     const route = payload.route;
-    if (!route) return;
     const { bars } = args;
     if (bars.length === 0) return;
+    const learnCursorIndex = payload.learnCursorIndex;
+    const isLearn = learnCursorIndex !== undefined;
+    const visibleLastIndex = isLearn
+        ? Math.max(0, Math.min(bars.length - 1, learnCursorIndex))
+        : bars.length - 1;
+    const visibleLastBar = bars[visibleLastIndex];
+    if (!visibleLastBar) return;
+
+    ctx.save();
+    clipPlot(ctx, args);
+    if (isLearn) {
+        // Learn mode: hide every candle after the replay cursor with the
+        // chart background colour so future candles cannot be seen early.
+        const cursorX = xAt(args, visibleLastIndex);
+        const geometry = candleGeometry(cursorX, args.coords.bodySpacing(), args.coords.dpr);
+        const maskLeft = Number.isFinite(cursorX) ? geometry.bodyX + geometry.bodyW + 1 : args.coords.width;
+        if (maskLeft < args.coords.width) {
+            ctx.fillStyle = args.theme.background;
+            ctx.fillRect(maskLeft, args.bounds.top, args.coords.width - maskLeft, args.bounds.height);
+        }
+        // Highlight the candle the lesson is currently explaining.
+        const stepIndex = payload.learnStep === 1 && route
+            ? route.sweepIndex
+            : payload.learnStep === 2 && route
+                ? route.chochIndex
+                : payload.learnStep === 3 && route?.fvgReturnIndex !== undefined
+                    ? route.fvgReturnIndex
+                    : payload.learnStep ? visibleLastIndex : null;
+        if (stepIndex !== null && stepIndex <= visibleLastIndex) {
+            const stepBar = bars[stepIndex];
+            const stepX = xAt(args, stepIndex);
+            if (stepBar && Number.isFinite(stepX)) {
+                const topY = priceY(args, stepBar.high);
+                const bottomY = priceY(args, stepBar.low);
+                if (Number.isFinite(topY) && Number.isFinite(bottomY)) {
+                    ctx.save();
+                    ctx.strokeStyle = '#f2c94c';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(
+                        stepX - geometry.bodyW / 2 - 4,
+                        Math.min(topY, bottomY) - 5,
+                        geometry.bodyW + 8,
+                        Math.abs(bottomY - topY) + 10,
+                    );
+                    ctx.restore();
+                }
+            }
+        }
+    }
+    ctx.restore();
+
+    if (!route) return;
     const bullish = route.direction === 'bullish';
     const color = bullish ? '#30c88b' : '#f36f78';
-    const lastIndex = bars.length - 1;
+    const lastIndex = visibleLastIndex;
     const lastX = xAt(args, lastIndex);
     const endX = args.coords.width - 1;
     const targetY = priceY(args, route.targetPrice);
@@ -1024,12 +1109,18 @@ class IctLayer implements RendererLayerInstance {
 class IctIndicator implements NativeIndicator {
     private ctx: NativeIndicatorContext | null = null;
     private inputs: Record<string, InputValue> = {};
+    private unsubscribeLearn: (() => void) | null = null;
 
     constructor(private readonly type: IctLayerType) {}
 
     start(ctx: NativeIndicatorContext, inputs: Record<string, InputValue>): void {
         this.ctx = ctx;
         this.inputs = inputs;
+        if (this.type === ICT_LAYER_TYPES.ict7 && !this.unsubscribeLearn) {
+            this.unsubscribeLearn = onIct7LearnChanged(() => {
+                if (this.inputs.learnMode === true) this.recompute();
+            });
+        }
         ctx.emit({});
         this.recompute();
     }
@@ -1052,6 +1143,8 @@ class IctIndicator implements NativeIndicator {
     }
 
     stop(): void {
+        this.unsubscribeLearn?.();
+        this.unsubscribeLearn = null;
         this.ctx?.pushData(null);
         this.ctx = null;
     }
@@ -1093,10 +1186,15 @@ export function registerIctLayers(): void {
                     min: 0,
                     max: 500,
                     step: 1,
+                }, {
+                    key: 'learnMode',
+                    title: 'Learn mode',
+                    type: 'bool',
+                    defval: false,
                 }]
                 : [],
             defaultInputs: () => type === ICT_LAYER_TYPES.ict7
-                ? { maxSweepAgeCandles: ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES }
+                ? { maxSweepAgeCandles: ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES, learnMode: false }
                 : {},
             create: () => new IctIndicator(type),
         };
