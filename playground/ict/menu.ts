@@ -35,6 +35,7 @@ function menuItems(ctx: WidgetContext): MenuItemDescriptor[] {
         { type: ICT_LAYER_TYPES.ict5, label: 'ICT 5 — BOS/CHoCH & Supply/Demand' },
         { type: ICT_LAYER_TYPES.ict6, label: 'ICT 6 — Fair Value Gaps' },
         { type: ICT_LAYER_TYPES.ict7, label: 'ICT 7 — Possible Routes (Test)' },
+        { type: ICT_LAYER_TYPES.ict8, label: 'ICT 8 — CHoCH Confirmation' },
     ];
     return rows.map(({ type, label, restricted }) => {
         const checked = isEnabled(ctx, type);

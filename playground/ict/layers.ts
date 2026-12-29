@@ -27,6 +27,7 @@ import {
 import { findConfirmedSwings, type SwingPoint } from './ict1-analysis';
 import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-analysis';
 import { analyzeIct7, ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES, type Ict7Route } from './ict7-analysis';
+import { analyzeIct8, type Ict8Setup } from './ict8-analysis';
 import {
     getIct7LearnController,
     onIct7LearnChanged,
@@ -44,6 +45,7 @@ export const ICT_LAYER_TYPES = {
     ict5: 'playground.ict.5',
     ict6: 'playground.ict.6',
     ict7: 'playground.ict.7',
+    ict8: 'playground.ict.8',
 } as const;
 
 export type IctLayerType = typeof ICT_LAYER_TYPES[keyof typeof ICT_LAYER_TYPES];
@@ -82,7 +84,8 @@ type LayerPayload =
         learnCursorIndex?: number;
         learnStep?: Ict7LearnStep | null;
         learnPhase?: string;
-    };
+    }
+    | { kind: 'ict8'; setup: Ict8Setup | null };
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
 const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
@@ -204,6 +207,8 @@ function calculate(type: IctLayerType, ctx: NativeIndicatorContext, inputs: Reco
                 }),
             };
         }
+        case ICT_LAYER_TYPES.ict8:
+            return { kind: 'ict8', setup: analyzeIct8(bars) };
     }
 }
 
@@ -1054,6 +1059,226 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
+function drawIct8(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict8' }>): void {
+    const setup = payload.setup;
+    const { bars } = args;
+    if (!setup || bars.length === 0) return;
+    const bullish = setup.direction === 'bullish';
+    const bearish = !bullish;
+    const color = bullish ? '#30c88b' : '#f36f78';
+    const endX = args.coords.width - 1;
+    const lastIndex = bars.length - 1;
+    const lastX = xAt(args, lastIndex);
+    const sweepX = xAt(args, setup.sweepIndex);
+    const chochX = setup.chochIndex !== undefined ? xAt(args, setup.chochIndex) : undefined;
+    if (![lastX, sweepX].every(Number.isFinite)) return;
+
+    ctx.save();
+    clipPlot(ctx, args);
+
+    // Numbered step markers so each step can be checked on the chart.
+    const stepMarker = (index: number, price: number, text: string, above: boolean) => {
+        const x = xAt(args, index);
+        const y = priceY(args, price);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y + (above ? -12 : 12), 8, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(10,15,25,0.92)';
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, y + (above ? -12 : 12));
+        ctx.restore();
+    };
+    stepMarker(setup.sweepIndex, setup.sweepWickPrice, '1', setup.sweepSide === 'high');
+    if (setup.chochIndex !== undefined && setup.chochPrice !== undefined) {
+        stepMarker(setup.chochIndex, setup.chochPrice, '2', bullish);
+    }
+    if (setup.returnIndex !== undefined && setup.conservativeZone) {
+        const mid = (setup.conservativeZone.low + setup.conservativeZone.high) / 2;
+        stepMarker(setup.returnIndex, mid, '3', bearish);
+    }
+
+    // A smaller break that never reached the lead level: no confirmation.
+    if (setup.noConfirmationIndex !== undefined && setup.noConfirmationPrice !== undefined) {
+        const x = xAt(args, setup.noConfirmationIndex);
+        const y = priceY(args, setup.noConfirmationPrice);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+            ctx.save();
+            ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = bearish ? 'top' : 'bottom';
+            ctx.lineWidth = 3;
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+            const text = 'No confirmation';
+            const labelY = y + (bearish ? 14 : -14);
+            ctx.strokeText(text, x, labelY);
+            ctx.fillStyle = '#f2c94c';
+            ctx.fillText(text, x, labelY);
+            ctx.restore();
+        }
+    }
+
+    const shadeZone = (zone: { low: number; high: number }, fromX: number, fill: string, label: string) => {
+        const topY = priceY(args, zone.high);
+        const bottomY = priceY(args, zone.low);
+        if (!Number.isFinite(topY) || !Number.isFinite(bottomY) || endX <= fromX) return;
+        const top = Math.min(topY, bottomY);
+        const height = Math.max(1, Math.abs(bottomY - topY));
+        ctx.save();
+        ctx.fillStyle = fill;
+        ctx.fillRect(fromX, top, endX - fromX, height);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(fromX, top + 0.5);
+        ctx.lineTo(endX, top + 0.5);
+        ctx.moveTo(fromX, top + height - 0.5);
+        ctx.lineTo(endX, top + height - 0.5);
+        ctx.stroke();
+        ctx.restore();
+        ctx.save();
+        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+        ctx.strokeText(label, endX - 6, top - 3);
+        ctx.fillStyle = color;
+        ctx.fillText(label, endX - 6, top - 3);
+        ctx.restore();
+    };
+
+    // Higher "risky" zone near the top (near the bottom when bullish).
+    shadeZone(setup.riskyZone, sweepX, 'rgba(242,201,76,0.12)', 'Risky zone');
+    // Conservative zone price returns to in step 3.
+    if (setup.conservativeZone && chochX !== undefined && Number.isFinite(chochX)) {
+        shadeZone(
+            setup.conservativeZone,
+            chochX,
+            bullish ? 'rgba(48,200,139,0.16)' : 'rgba(243,111,120,0.16)',
+            'Conservative zone',
+        );
+    }
+
+    const flatLine = (price: number, lineColor: string, label: string, dashed = false) => {
+        const y = priceY(args, price);
+        if (!Number.isFinite(y)) return;
+        ctx.save();
+        ctx.strokeStyle = lineColor;
+        ctx.lineWidth = 1;
+        if (dashed) ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(chochX !== undefined && Number.isFinite(chochX) ? chochX : sweepX, y);
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+        ctx.strokeText(label, endX - 6, y - 3);
+        ctx.fillStyle = lineColor;
+        ctx.fillText(label, endX - 6, y - 3);
+        ctx.restore();
+    };
+
+    if (setup.stage === 1) {
+        // The level a close must break to confirm the CHoCH.
+        flatLine(setup.leadPrice, color, bearish ? `Higher low ${setup.leadPrice}` : `Lower high ${setup.leadPrice}`, true);
+    } else {
+        if (setup.stopPrice !== undefined) flatLine(setup.stopPrice, '#f2994a', `Stop ${setup.stopPrice}`);
+        if (setup.partialPrice !== undefined) flatLine(setup.partialPrice, color, `Partial ${setup.partialPrice}`);
+        if (setup.finalTargetPrice !== undefined) flatLine(setup.finalTargetPrice, color, `Final target ${setup.finalTargetPrice}`);
+    }
+
+    // One sloped dashed route from the last candle toward the target.
+    const routeTarget = setup.finalTargetPrice ?? setup.partialPrice;
+    const lastClose = bars[lastIndex]?.close;
+    if (routeTarget !== undefined && lastClose !== undefined && Number.isFinite(lastClose)) {
+        const lastY = priceY(args, lastClose);
+        const targetY = priceY(args, routeTarget);
+        if (Number.isFinite(lastY) && Number.isFinite(targetY)) {
+            const routeEndX = Math.min(endX, Math.max(lastX + 24, endX - 28));
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 5]);
+            ctx.beginPath();
+            ctx.moveTo(lastX, lastY);
+            ctx.lineTo(routeEndX, targetY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            if (routeEndX > lastX + 8) {
+                const angle = Math.atan2(targetY - lastY, routeEndX - lastX);
+                const wing = 10;
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(routeEndX, targetY);
+                ctx.lineTo(routeEndX - wing * Math.cos(angle - Math.PI / 6), targetY - wing * Math.sin(angle - Math.PI / 6));
+                ctx.lineTo(routeEndX - wing * Math.cos(angle + Math.PI / 6), targetY - wing * Math.sin(angle + Math.PI / 6));
+                ctx.closePath();
+                ctx.fill();
+                ctx.font = '700 12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.lineWidth = 3;
+                ctx.lineJoin = 'round';
+                ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+                const word = bullish ? 'UP' : 'DOWN';
+                const midX = (lastX + routeEndX) / 2;
+                const midY = (lastY + targetY) / 2;
+                ctx.strokeText(word, midX, midY - 6);
+                ctx.fillStyle = color;
+                ctx.fillText(word, midX, midY - 6);
+            }
+            ctx.restore();
+        }
+    }
+
+    // Stage title near the last candle, clamped inside the chart.
+    const titleYs = [setup.riskyZone.high, setup.riskyZone.low, setup.leadPrice]
+        .concat(setup.conservativeZone ? [setup.conservativeZone.high] : [])
+        .map((price) => priceY(args, price))
+        .filter(Number.isFinite);
+    const labelY = Math.max(
+        args.bounds.top + 34,
+        Math.min(Math.min(...titleYs, args.bounds.top + args.bounds.height - 20) - 14, args.bounds.top + args.bounds.height - 20),
+    );
+    ctx.save();
+    ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(10,15,25,0.9)';
+    const stageText = `CHoCH confirmation — ${setup.stage} of 3`;
+    const stepsText = '1 Sweep · 2 CHoCH close · 3 Return to zone';
+    const labelWidth = Math.max(ctx.measureText(stageText).width, ctx.measureText(stepsText).width);
+    const titleX = Math.max(6, Math.min(lastX + 6, endX - 6 - labelWidth));
+    ctx.strokeText(stageText, titleX, labelY);
+    ctx.fillStyle = color;
+    ctx.fillText(stageText, titleX, labelY);
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(220,228,240,0.85)';
+    ctx.strokeText(stepsText, titleX, labelY - 16);
+    ctx.fillText(stepsText, titleX, labelY - 16);
+    ctx.restore();
+
+    ctx.restore();
+}
+
 class IctLayer implements RendererLayerInstance {
     private canvas: HTMLCanvasElement | null = null;
     private context: CanvasRenderingContext2D | null = null;
@@ -1096,6 +1321,9 @@ class IctLayer implements RendererLayerInstance {
                 break;
             case ICT_LAYER_TYPES.ict7:
                 if (payload.kind === 'ict7') drawIct7(ctx, args, payload);
+                break;
+            case ICT_LAYER_TYPES.ict8:
+                if (payload.kind === 'ict8') drawIct8(ctx, args, payload);
                 break;
         }
     }
@@ -1164,6 +1392,7 @@ const TITLES: Record<IctLayerType, [string, string]> = {
     [ICT_LAYER_TYPES.ict5]: ['playground.ict.5.title', 'ICT 5 — BOS/CHoCH & Supply/Demand'],
     [ICT_LAYER_TYPES.ict6]: ['playground.ict.6.title', 'ICT 6 — Fair Value Gaps'],
     [ICT_LAYER_TYPES.ict7]: ['playground.ict.7.title', 'ICT 7 — Possible Routes (Test)'],
+    [ICT_LAYER_TYPES.ict8]: ['playground.ict.8.title', 'ICT 8 — CHoCH Confirmation'],
 };
 
 export function registerIctLayers(): void {
