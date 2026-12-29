@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeIct7, type Ict7Bar } from '../playground/ict/ict7-analysis';
+import {
+  analyzeIct7,
+  evaluateIct7TimeframeCheck,
+  type Ict7Bar,
+} from '../playground/ict/ict7-analysis';
 
 /** Bars from a close path; high/low default to close ±1 unless overridden. */
 function path(closes: number[], overrides: Record<number, Partial<Ict7Bar>> = {}): Ict7Bar[] {
@@ -156,5 +160,37 @@ describe('ICT7 possible routes analysis', () => {
     expect(analyzeIct7([...bars, ...pad(20)])).toBeNull();
     // Raising the setting brings the same route back.
     expect(analyzeIct7([...bars, ...pad(20)], { maxSweepAgeCandles: 31 })?.sweepIndex).toBe(34);
+  });
+
+  it('allows a route when 4h, 1h and route directions agree', () => {
+    const check = evaluateIct7TimeframeCheck('bullish', {
+      fourHour: 'bullish',
+      oneHour: 'bullish',
+      daily: 'bearish',
+    });
+
+    expect(check.agreement).toBe('agree');
+    expect(check).toMatchObject({ route: 'bullish', fourHour: 'bullish', oneHour: 'bullish', daily: 'bearish' });
+    // Daily direction is shown for information only; it does not veto the route.
+  });
+
+  it('marks the route to sit out when a higher timeframe disagrees', () => {
+    const check = evaluateIct7TimeframeCheck('bullish', {
+      fourHour: 'bullish',
+      oneHour: 'bearish',
+      daily: 'bullish',
+    });
+
+    expect(check.agreement).toBe('disagree');
+  });
+
+  it('reports insufficient data when either 4h or 1h has no confirmed BOS/CHoCH direction', () => {
+    const check = evaluateIct7TimeframeCheck('bearish', {
+      fourHour: null,
+      oneHour: 'bearish',
+      daily: null,
+    });
+
+    expect(check.agreement).toBe('insufficient-data');
   });
 });

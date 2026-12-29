@@ -13,6 +13,64 @@ export interface Ict7Bar {
 
 export type Ict7Direction = 'bullish' | 'bearish';
 
+export interface Ict7TimeframeDirections {
+  fourHour: Ict7Direction | null;
+  oneHour: Ict7Direction | null;
+  /** Informational only; it does not participate in route agreement. */
+  daily: Ict7Direction | null;
+}
+
+export type Ict7TimeframeAgreement = 'agree' | 'disagree' | 'insufficient-data';
+
+export interface Ict7TimeframeCheck extends Ict7TimeframeDirections {
+  route: Ict7Direction;
+  agreement: Ict7TimeframeAgreement;
+}
+
+/** Direction of the latest closed-candle BOS or CHoCH in a timeframe. */
+export function latestIct7StructureDirection(
+  bars: readonly Ict7Bar[],
+): Ict7Direction | null {
+  if (bars.length === 0) return null;
+  const breaks = analyzeStructure(bars).breaks;
+  const latest = breaks.reduce<typeof breaks[number] | null>(
+    (selected, event) => !selected || event.index > selected.index ? event : selected,
+    null,
+  );
+  return latest?.direction ?? null;
+}
+
+/**
+ * Combine independently computed structure directions for the ICT7 filter.
+ * A missing 4h/1h direction is insufficient data. Daily is explicitly
+ * informational: only 4h, 1h and the current route must agree.
+ */
+export function evaluateIct7TimeframeCheck(
+  route: Ict7Direction,
+  directions: Ict7TimeframeDirections,
+): Ict7TimeframeCheck {
+  const agreement: Ict7TimeframeAgreement = directions.fourHour === null || directions.oneHour === null
+    ? 'insufficient-data'
+    : directions.fourHour === route && directions.oneHour === route
+      ? 'agree'
+      : 'disagree';
+  return { route, ...directions, agreement };
+}
+
+/** Compute latest BOS/CHoCH direction for 4h, 1h and daily closed-bar series. */
+export function analyzeIct7TimeframeCheck(
+  route: Ict7Direction,
+  fourHourBars: readonly Ict7Bar[],
+  oneHourBars: readonly Ict7Bar[],
+  dailyBars: readonly Ict7Bar[],
+): Ict7TimeframeCheck {
+  return evaluateIct7TimeframeCheck(route, {
+    fourHour: latestIct7StructureDirection(fourHourBars),
+    oneHour: latestIct7StructureDirection(oneHourBars),
+    daily: latestIct7StructureDirection(dailyBars),
+  });
+}
+
 /** Which side of the range the liquidity sweep took. Sweeping a swing high
  *  (wick above it, close back inside) leads to a bearish route down; sweeping
  *  a swing low leads to a bullish route up. */
