@@ -30,6 +30,7 @@ import {
     analyzeIct7,
     ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
     evaluateIct7TimeframeCheck,
+    explainIct7NoRoute,
     latestIct7StructureDirection,
     type Ict7Route,
     type Ict7TimeframeCheck,
@@ -94,6 +95,10 @@ type LayerPayload =
         learnPhase?: string;
         timeframeCheck?: Ict7TimeframeCheck | null;
         timeframeLabel?: string;
+        timeframeDirections?: Ict7TimeframeDirections | null;
+        timeframeCheckEnabled?: boolean;
+        timeframeLoading?: boolean;
+        noRouteMessage?: string | null;
     }
     | { kind: 'ict8'; setup: Ict8Setup | null };
 
@@ -146,6 +151,7 @@ function calculate(
     ctx: NativeIndicatorContext,
     inputs: Record<string, InputValue> = {},
     ict7TimeframeDirections?: Ict7TimeframeDirections | null,
+    ict7TimeframeLoading = false,
 ): LayerPayload {
     const bars = closedBars(ctx);
     switch (type) {
@@ -201,6 +207,7 @@ function calculate(
             const timeframeCheckEnabled = inputs.timeframeCheck !== false;
             const interval = intervalFor(ctx.timeframe);
             const timeframeEligible = ICT7_TIMEFRAME_CHECK_INTERVALS.has(interval);
+            const showTimeframeCheck = timeframeCheckEnabled && timeframeEligible;
             const timeframeLabel = interval === 5 * 60_000 ? '5m' : '15m';
             const learnMode = inputs.learnMode === true;
             setIct7LearnPanelState({
@@ -208,44 +215,35 @@ function calculate(
                 bars,
                 maxSweepAgeCandles,
             });
-            if (learnMode) {
-                const controller = getIct7LearnController();
-                if (controller) {
-                    const route = controller.route;
-                    return {
-                        kind: 'ict7',
-                        route,
-                        learnCursorIndex: controller.state.cursorIndex,
-                        learnStep: controller.state.step,
-                        learnPhase: controller.state.phase,
-                        ...(timeframeCheckEnabled && timeframeEligible && route
-                            ? {
-                                timeframeCheck: evaluateIct7TimeframeCheck(
-                                    route.direction,
-                                    ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null },
-                                ),
-                                timeframeLabel,
-                            }
-                            : {}),
-                    };
-                }
-                return { kind: 'ict7', route: null, learnCursorIndex: 0, learnStep: null, learnPhase: 'ready' };
-            }
-            const route = analyzeIct7(bars, {
-                maxSweepAgeCandles,
-            });
+            const controller = learnMode ? getIct7LearnController() : null;
+            const route = learnMode
+                ? controller?.route ?? null
+                : analyzeIct7(bars, { maxSweepAgeCandles });
             return {
                 kind: 'ict7',
                 route,
-                ...(timeframeCheckEnabled && timeframeEligible && route
-                    ? {
-                        timeframeCheck: evaluateIct7TimeframeCheck(
+                ...(learnMode ? {
+                    learnCursorIndex: controller?.state.cursorIndex ?? 0,
+                    learnStep: controller?.state.step ?? null,
+                    learnPhase: controller?.state.phase ?? 'ready',
+                } : {}),
+                ...(showTimeframeCheck ? {
+                    timeframeCheck: route
+                        ? evaluateIct7TimeframeCheck(
                             route.direction,
                             ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null },
-                        ),
-                        timeframeLabel,
-                    }
-                    : {}),
+                        )
+                        : null,
+                    timeframeLabel,
+                    timeframeDirections: ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null },
+                    timeframeCheckEnabled: true,
+                    timeframeLoading: ict7TimeframeLoading,
+                } : {}),
+                ...(!route ? {
+                    noRouteMessage: learnMode
+                        ? 'No route available in this replay segment'
+                        : explainIct7NoRoute(bars, { maxSweepAgeCandles }),
+                } : {}),
             };
         }
         case ICT_LAYER_TYPES.ict8:
@@ -884,9 +882,61 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
+function drawIct7TimeframeBox(
+    ctx: CanvasRenderingContext2D,
+    args: RendererLayerArgs,
+    payload: Extract<LayerPayload, { kind: 'ict7' }>,
+): void {
+    if (!payload.timeframeCheckEnabled) return;
+    const directions = payload.timeframeDirections ?? { fourHour: null, oneHour: null, daily: null };
+    const directionText = (direction: 'bullish' | 'bearish' | null) =>
+        direction === null ? '—' : direction === 'bullish' ? 'UP' : 'DOWN';
+    const timeframeText = payload.timeframeLabel ?? '15m';
+    const filteredOut = payload.timeframeCheck?.agreement !== undefined
+        && payload.timeframeCheck.agreement !== 'agree';
+    const checkLines = [
+        `4h: ${directionText(directions.fourHour)} · 1h: ${directionText(directions.oneHour)} · ${timeframeText} route: ${payload.route ? directionText(payload.route.direction) : '—'}`,
+        `1d: ${directionText(directions.daily)} (info only)`,
+        ...(payload.timeframeLoading ? ['Loading higher-timeframe data…'] : []),
+        ...(!payload.route && payload.noRouteMessage ? [payload.noRouteMessage] : []),
+        ...(payload.timeframeCheck?.agreement === 'disagree' ? ['Sit out: timeframes disagree'] : []),
+        ...(payload.timeframeCheck?.agreement === 'insufficient-data' ? ['Sit out: not enough data'] : []),
+    ];
+
+    ctx.save();
+    clipPlot(ctx, args);
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const plotWidth = args.coords.width;
+    const boxWidth = Math.min(
+        Math.max(...checkLines.map((line) => ctx.measureText(line).width)) + 16,
+        Math.max(80, plotWidth - 16),
+    );
+    const lineHeight = 15;
+    const boxHeight = checkLines.length * lineHeight + 10;
+    const boxX = Math.max(6, Math.min(10, plotWidth - boxWidth - 6));
+    // PaneBounds.top is relative to the plot canvas, whose first few rows sit
+    // beneath the chart's own symbol/timeframe header in this playground.
+    const boxY = args.bounds.top + 62;
+    ctx.fillStyle = 'rgba(10,15,25,0.9)';
+    ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+    ctx.strokeStyle = filteredOut ? '#9298a3' : '#5b6575';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxWidth - 1, boxHeight - 1);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    checkLines.forEach((line, index) => {
+        ctx.fillStyle = line.startsWith('Sit out:') || line.startsWith('Sweep found') || line === 'Cancelled' || line === 'No target left' || line === 'No recent sweep'
+            ? '#f2c94c'
+            : line.startsWith('Loading') ? '#9cc8ff' : filteredOut ? '#c4c8cf' : '#e2e8f0';
+        ctx.fillText(line, boxX + 8, boxY + 5 + index * lineHeight);
+    });
+    ctx.restore();
+}
+
 function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
     const route = payload.route;
     const { bars } = args;
+    drawIct7TimeframeBox(ctx, args, payload);
     if (bars.length === 0) return;
     const learnCursorIndex = payload.learnCursorIndex;
     const isLearn = learnCursorIndex !== undefined;
@@ -1100,46 +1150,6 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.strokeText(disclaimer, titleX, labelY - 16);
     ctx.fillText(disclaimer, titleX, labelY - 16);
     ctx.restore();
-
-    // Higher-timeframe summary appears only when the optional ICT7 filter is
-    // active on a supported 5m/15m chart. Daily is informational and never
-    // changes agreement or route styling.
-    if (timeframeCheck) {
-        const directionText = (direction: 'bullish' | 'bearish' | null) =>
-            direction === null ? '—' : direction === 'bullish' ? 'UP' : 'DOWN';
-        const timeframeText = payload.timeframeLabel ?? '15m';
-        const checkLines = [
-            `4h: ${directionText(timeframeCheck.fourHour)} · 1h: ${directionText(timeframeCheck.oneHour)} · ${timeframeText} route: ${directionText(timeframeCheck.route)}`,
-            `1d: ${directionText(timeframeCheck.daily)} (info only)`,
-            ...(timeframeCheck.agreement === 'disagree'
-                ? ['Sit out: timeframes disagree']
-                : timeframeCheck.agreement === 'insufficient-data'
-                    ? ['Sit out: not enough data']
-                    : []),
-        ];
-        ctx.save();
-        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        const boxWidth = Math.min(
-            Math.max(...checkLines.map((line) => ctx.measureText(line).width)) + 16,
-            Math.max(80, args.bounds.width - 16),
-        );
-        const lineHeight = 15;
-        const boxHeight = checkLines.length * lineHeight + 10;
-        const boxX = Math.max(args.bounds.left + 6, Math.min(args.bounds.left + 10, args.bounds.left + args.bounds.width - boxWidth - 6));
-        const boxY = args.bounds.top + 8;
-        ctx.fillStyle = 'rgba(10,15,25,0.88)';
-        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
-        ctx.strokeStyle = filteredOut ? '#9298a3' : '#5b6575';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxWidth - 1, boxHeight - 1);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        checkLines.forEach((line, index) => {
-            ctx.fillStyle = index === 2 ? '#f2c94c' : filteredOut ? '#c4c8cf' : '#e2e8f0';
-            ctx.fillText(line, boxX + 8, boxY + 5 + index * lineHeight);
-        });
-        ctx.restore();
-    }
 
     ctx.restore();
 }
@@ -1426,6 +1436,7 @@ class IctIndicator implements NativeIndicator {
     private ict7TimeframeDirections: Ict7TimeframeDirections | null = null;
     private ict7TimeframeFetchAt = 0;
     private ict7TimeframeFetch: Promise<void> | null = null;
+    private ict7TimeframeLoading = false;
 
     constructor(private readonly type: IctLayerType) {}
 
@@ -1466,6 +1477,7 @@ class IctIndicator implements NativeIndicator {
         this.unsubscribeLearn = null;
         this.ict7TimeframeDirections = null;
         this.ict7TimeframeFetch = null;
+        this.ict7TimeframeLoading = false;
         this.ctx?.pushData(null);
         this.ctx = null;
     }
@@ -1483,6 +1495,7 @@ class IctIndicator implements NativeIndicator {
         if (!force && Date.now() - this.ict7TimeframeFetchAt < ICT7_TIMEFRAME_REFRESH_MS) return Promise.resolve();
 
         this.ict7TimeframeFetchAt = Date.now();
+        this.ict7TimeframeLoading = true;
         const fetchClosed = async (timeframe: string, limit: number): Promise<IctCandle[]> => {
             const interval = intervalFor(timeframe);
             const bars = await ctx.fetchSeries!(ctx.symbol, timeframe, { limit });
@@ -1509,16 +1522,24 @@ class IctIndicator implements NativeIndicator {
                 oneHour: latestIct7StructureDirection(oneHourBars),
                 daily: latestIct7StructureDirection(dailyBars),
             };
-            this.recompute();
         }).finally(() => {
+            this.ict7TimeframeLoading = false;
             this.ict7TimeframeFetch = null;
+            if (this.ctx === ctx) this.recompute();
         });
+        this.recompute();
         return this.ict7TimeframeFetch;
     }
 
     private recompute(): void {
         if (!this.ctx) return;
-        this.ctx.pushData(calculate(this.type, this.ctx, this.inputs, this.ict7TimeframeDirections));
+        this.ctx.pushData(calculate(
+            this.type,
+            this.ctx,
+            this.inputs,
+            this.ict7TimeframeDirections,
+            this.ict7TimeframeLoading,
+        ));
     }
 }
 

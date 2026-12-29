@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeIct7,
   evaluateIct7TimeframeCheck,
+  explainIct7NoRoute,
   type Ict7Bar,
 } from '../playground/ict/ict7-analysis';
+import { findConfirmedSwings } from '../playground/ict/ict1-analysis';
 
 /** Bars from a close path; high/low default to close ±1 unless overridden. */
 function path(closes: number[], overrides: Record<number, Partial<Ict7Bar>> = {}): Ict7Bar[] {
@@ -192,5 +194,31 @@ describe('ICT7 possible routes analysis', () => {
     });
 
     expect(check.agreement).toBe('insufficient-data');
+  });
+
+  it('explains when there is no recent sweep', () => {
+    expect(explainIct7NoRoute([])).toBe('No recent sweep');
+    const noSweep = path(Array.from({ length: 40 }, () => 100));
+    expect(explainIct7NoRoute(noSweep)).toBe('No recent sweep');
+  });
+
+  it('explains that a sweep is waiting for a CHoCH and includes its close level', () => {
+    expect(explainIct7NoRoute(bearishRoute().slice(0, 37))).toMatch(/^Sweep found, waiting for CHoCH: close below \d/);
+  });
+
+  it('explains an invalidated route as cancelled and a spent target as no target left', () => {
+    const invalidated = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 120, high: 130, low: 119, close: 129 },
+    ];
+    const targetHit = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 90, high: 91, low: 84, close: 85 },
+      { time: 47 * 60_000, open: 85, high: 86, low: 83, close: 83 },
+    ];
+    const routeSwings = findConfirmedSwings(bearishRoute()).filter((swing) => swing.index === 27 || swing.index === 8);
+
+    expect(explainIct7NoRoute(invalidated)).toBe('Cancelled');
+    expect(explainIct7NoRoute(targetHit, { swings: routeSwings })).toBe('No target left');
   });
 });

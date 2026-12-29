@@ -277,3 +277,42 @@ export function analyzeIct7(
   }
   return null;
 }
+
+/** Explain why ICT7 has no live route, for the always-visible status panel. */
+export function explainIct7NoRoute(
+  bars: readonly Ict7Bar[],
+  options: Ict7AnalysisOptions = {},
+): string | null {
+  if (analyzeIct7(bars, options)) return null;
+  if (bars.length === 0) return 'No recent sweep';
+
+  const swings = options.swings ?? findConfirmedSwings(bars);
+  const breaks = (options.chochEvents ?? analyzeStructure(bars).breaks).filter(
+    (event) => event.label === 'CHoCH' && event.kind === 'internal',
+  );
+  const maxSweepAge = Math.max(0, Math.floor(options.maxSweepAgeCandles ?? ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES));
+  const lastIndex = bars.length - 1;
+  const sweeps = findSweeps(bars, swings).filter((sweep) => lastIndex - sweep.index <= maxSweepAge);
+  if (sweeps.length === 0) return 'No recent sweep';
+
+  // Explain the newest sweep first, matching the “most recent route” rule.
+  const sweep = sweeps[sweeps.length - 1]!;
+  const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
+  const choch = breaks.find((event) => event.index > sweep.index && event.direction === direction);
+  if (!choch) {
+    const precedingSwing = swings
+      .filter((point) => point.index < sweep.index && point.kind === (sweep.side === 'high' ? 'low' : 'high'))
+      .sort((a, b) => b.index - a.index)[0];
+    const threshold = precedingSwing
+      ? `: close ${direction === 'bearish' ? 'below' : 'above'} ${Number(precedingSwing.price.toFixed(8))}`
+      : '';
+    return `Sweep found, waiting for CHoCH${threshold}`;
+  }
+
+  for (let index = sweep.index + 1; index < bars.length; index += 1) {
+    const close = bars[index]!.close;
+    if (sweep.side === 'high' ? close > sweep.wickPrice : close < sweep.wickPrice) return 'Cancelled';
+  }
+
+  return 'No target left';
+}
