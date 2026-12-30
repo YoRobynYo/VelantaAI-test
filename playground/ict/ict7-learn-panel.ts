@@ -74,11 +74,22 @@ export function registerIct7LearnPanel(): () => void {
   registerIcon(ICT7_LEARN_ICON_ID, ICT7_LEARN_ICON);
   return registerSidePanel({
     id: ICT7_LEARN_PANEL_ID, title: 'ICT 7', icon: ICT7_LEARN_ICON_ID, order: 20,
-    showInSidebar: false, width: 227, minWidth: 210, maxWidth: 460, resizable: true, placement: 'leading',
+    showInSidebar: false, width: 340, minWidth: 210, maxWidth: 460, resizable: true, placement: 'leading',
     mount(ctx: WidgetContext, body: HTMLElement): SidePanelHandle {
       const panel = { ctx, body, state: emptyState };
       panels.add(panel); render(body, panel.state);
-      return { destroy() { panels.delete(panel); } };
+      const shell = body.parentElement;
+      let unscaledWidth: number | null = null;
+      return {
+        onOpen() {
+          if (!shell) return;
+          const width = Number.parseFloat(shell.ownerDocument.defaultView?.getComputedStyle(shell).width ?? '');
+          if (!Number.isFinite(width) || width <= 0) return;
+          unscaledWidth ??= width;
+          shell.style.setProperty('--vela-panel-w', `${Math.max(210, Math.round(unscaledWidth * 0.8))}px`);
+        },
+        destroy() { panels.delete(panel); },
+      };
     },
   });
 }

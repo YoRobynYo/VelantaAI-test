@@ -929,6 +929,7 @@ function drawIct7SetupLabel(ctx: CanvasRenderingContext2D, args: RendererLayerAr
 
 interface Ict7LabelLayout {
     reserveRect(rect: LabelRect): void;
+    canPlace(rect: LabelRect): boolean;
     place(text: string, anchorX: number, anchorY: number, color: string): void;
 }
 
@@ -943,8 +944,14 @@ function createIct7LabelLayout(ctx: CanvasRenderingContext2D, args: RendererLaye
         { left: 0, top: args.bounds.top, width: Math.min(210, args.coords.width), height: 64 },
         { left: Math.max(0, args.coords.width - 100), top: args.bounds.top, width: 100, height: 32 },
     ];
+    const canPlace = (rect: LabelRect): boolean => rect.left >= bounds.left
+        && rect.top >= bounds.top
+        && rect.left + rect.width <= bounds.right
+        && rect.top + rect.height <= bounds.bottom
+        && !occupied.some((other) => overlaps(rect, other));
     return {
         reserveRect(rect) { occupied.push(rect); },
+        canPlace,
         place(text, anchorX, anchorY, color) {
             ctx.save();
             ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
@@ -963,7 +970,7 @@ function createIct7LabelLayout(ctx: CanvasRenderingContext2D, args: RendererLaye
                             width,
                             height,
                         };
-                        if (!occupied.some((other) => overlaps(candidate, other))) {
+                        if (canPlace(candidate)) {
                             placed = candidate;
                             break;
                         }
@@ -980,12 +987,120 @@ function createIct7LabelLayout(ctx: CanvasRenderingContext2D, args: RendererLaye
     };
 }
 
-function reserveIct7StepMarker(layout: Ict7LabelLayout, ctx: CanvasRenderingContext2D, x: number, y: number, word: string): void {
-    layout.reserveRect({ left: x - 17, top: y - 17, width: 34, height: 34 });
+function drawIct7StepMarker(
+    ctx: CanvasRenderingContext2D,
+    layout: Ict7LabelLayout,
+    anchorX: number,
+    wickY: number,
+    side: 'high' | 'low',
+    number: string,
+    word: string,
+    reached: boolean,
+    color: string,
+): void {
+    if (![anchorX, wickY].every(Number.isFinite)) return;
+    const radius = 8;
+    const outward = side === 'high' ? -1 : 1;
+    const xOffsets = [0, 12, -12, 24, -24, 36, -36, 52, -52];
     ctx.save();
-    ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const width = ctx.measureText(word).width + 4;
-    layout.reserveRect({ left: x - width / 2, top: y + 17, width, height: 14 });
+    ctx.font = '600 6px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const wordWidth = word ? Math.ceil(ctx.measureText(word).width) + 2 : 0;
+    let chosen: { x: number; y: number; marker: LabelRect; word?: LabelRect; line: LabelRect } | null = null;
+    for (const distance of [radius + 7, radius + 23, radius + 39, radius + 55]) {
+        for (const dx of xOffsets) {
+            const x = anchorX + dx;
+            const y = wickY + outward * distance;
+            const marker = { left: x - radius, top: y - radius, width: radius * 2, height: radius * 2 };
+            const wordCenterY = y + outward * (radius + 5);
+            const wordRect = word ? { left: x - wordWidth / 2, top: wordCenterY - 4, width: wordWidth, height: 8 } : undefined;
+            const lineStartY = y - outward * radius;
+            const lineEndY = wickY + outward * 2;
+            const line = {
+                left: Math.min(x, anchorX) - 0.5,
+                top: Math.min(lineStartY, lineEndY) - 0.5,
+                width: Math.abs(x - anchorX) + 1,
+                height: Math.abs(lineStartY - lineEndY) + 1,
+            };
+            if (layout.canPlace(marker) && (!wordRect || layout.canPlace(wordRect)) && layout.canPlace(line)) {
+                chosen = { x, y, marker, ...(wordRect ? { word: wordRect } : {}), line };
+                break;
+            }
+        }
+        if (chosen) break;
+    }
+    if (!chosen) { ctx.restore(); return; }
+    layout.reserveRect(chosen.marker);
+    if (chosen.word) layout.reserveRect(chosen.word);
+    ctx.strokeStyle = reached ? color : 'rgba(190,198,210,0.38)';
+    ctx.globalAlpha = reached ? 0.9 : 0.42;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(chosen.x, chosen.y - outward * radius);
+    ctx.lineTo(anchorX, wickY + outward * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(chosen.x, chosen.y, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = reached ? color : 'rgba(190,198,210,0.45)';
+    if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.92)'; ctx.fill(); }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.font = '700 7px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.55)';
+    ctx.fillText(number, chosen.x, chosen.y);
+    if (word && chosen.word) {
+        ctx.font = '600 6px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.48)';
+        ctx.fillText(word, chosen.x, chosen.word.top + chosen.word.height / 2);
+    }
+    ctx.restore();
+}
+
+function drawIct7StepGuide(
+    ctx: CanvasRenderingContext2D,
+    layout: Ict7LabelLayout,
+    x: number,
+    y: number,
+    number: string,
+    word: string,
+    reached: boolean,
+    color: string,
+): void {
+    if (![x, y].every(Number.isFinite)) return;
+    const radius = 8;
+    ctx.save();
+    ctx.font = '600 6px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const wordWidth = word ? Math.ceil(ctx.measureText(word).width) + 2 : 0;
+    let marker: LabelRect | null = null;
+    let wordRect: LabelRect | undefined;
+    for (const dx of [0, -18, 18, -36, 36]) {
+        const candidate = { left: x + dx - radius, top: y - radius, width: radius * 2, height: radius * 2 };
+        const label = word ? { left: x + dx - wordWidth / 2, top: y + radius + 2, width: wordWidth, height: 8 } : undefined;
+        if (layout.canPlace(candidate) && (!label || layout.canPlace(label))) {
+            marker = candidate;
+            wordRect = label;
+            x += dx;
+            break;
+        }
+    }
+    if (!marker) { ctx.restore(); return; }
+    layout.reserveRect(marker);
+    if (wordRect) layout.reserveRect(wordRect);
+    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = reached ? color : 'rgba(190,198,210,0.42)';
+    if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.82)'; ctx.fill(); }
+    ctx.stroke();
+    ctx.font = '700 7px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.5)';
+    ctx.fillText(number, x, y);
+    if (word && wordRect) {
+        ctx.font = '600 6px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.45)';
+        ctx.fillText(word, x, wordRect.top + wordRect.height / 2);
+    }
     ctx.restore();
 }
 
@@ -1150,39 +1265,20 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 closeY + (pending.direction === 'bearish' ? 12 : -12),
                 'rgba(120,170,255,0.55)',
             );
-            const step = (x: number, y: number, number: string, word: string, reached: boolean, color: string) => {
-                ctx.save();
-                ctx.beginPath();
-                ctx.arc(x, y, 16, 0, Math.PI * 2);
-                ctx.lineWidth = reached ? 2 : 1.5;
-                ctx.strokeStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.35)';
-                ctx.setLineDash(reached ? [] : [3, 3]);
-                if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.9)'; ctx.fill(); }
-                ctx.stroke();
-                ctx.setLineDash([]);
-                ctx.font = '700 13px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.38)';
-                ctx.fillText(number, x, y);
-                ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-                ctx.textBaseline = 'top';
-                ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.38)';
-                ctx.fillText(word, x, y + 19);
-                ctx.restore();
-            };
-            const sweepY = priceY(args, pending.sweepPrice) + (pending.direction === 'bearish' ? -22 : 22);
             const turnMarkerX = endX - 62;
             const returnMarkerX = endX - 26;
             const returnMarkerY = closeY + 38;
-            step(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
-            step(turnMarkerX, closeY, '2', '', false, '#4f8cff');
-            step(returnMarkerX, returnMarkerY, '3', 'RETURN', false, '#30c88b');
-            reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
-            reserveIct7StepMarker(labelLayout, ctx, returnMarkerX, returnMarkerY, 'RETURN');
             labelLayout.place(pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW', swingX, swingY, 'rgba(210,218,230,0.95)');
             labelLayout.place('LIQUIDITY CANDLE (sweep)', sweepX, priceY(args, pending.sweepPrice), '#ffe16a');
             labelLayout.place('STOP', endX - 5, stopY, '#f2ad4e');
             labelLayout.place('TURN LEVEL', endX - 5, closeY, '#78aaff');
+            drawIct7StepMarker(
+                ctx, labelLayout, sweepX, stopY,
+                pending.direction === 'bearish' ? 'high' : 'low',
+                '1', 'SWEEP', true, '#f2c94c',
+            );
+            drawIct7StepGuide(ctx, labelLayout, turnMarkerX, closeY, '2', '', false, '#4f8cff');
+            drawIct7StepGuide(ctx, labelLayout, returnMarkerX, returnMarkerY, '3', 'RETURN', false, '#30c88b');
             ctx.restore();
         }
     }
@@ -1222,49 +1318,8 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         drawIct7HintArrow(ctx, lastX, lastY, Math.min(endX - 10, lastX + 42), targetY, 'rgba(120,170,255,0.48)');
     }
 
-    // Large numbered steps; completed markers sit at their candles, while
-    // unreached steps remain faint outlined guides at the right edge.
-    const stepMarker = (x: number, y: number, number: string, word: string, reached: boolean, markerColor: string) => {
-        if (![x, y].every(Number.isFinite)) return;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, 16, 0, Math.PI * 2);
-        ctx.lineWidth = reached ? 2 : 1.5;
-        ctx.strokeStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.35)';
-        ctx.setLineDash(reached ? [] : [3, 3]);
-        if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.9)'; ctx.fill(); }
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = '700 13px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.38)';
-        ctx.fillText(number, x, y);
-        ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textBaseline = 'top';
-        ctx.fillStyle = reached ? markerColor : 'rgba(190,198,210,0.38)';
-        ctx.fillText(word, x, y + 19);
-        ctx.restore();
-    };
     const sweepX = xAt(args, route.sweepIndex);
-    const sweepY = priceY(args, route.sweepWickPrice) + (route.sweepSide === 'high' ? -22 : 22);
     const chochX = xAt(args, route.chochIndex);
-    const chochY = priceY(args, route.chochPrice) + (bullish ? -22 : 22);
-    stepMarker(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
-    stepMarker(chochX, chochY, '2', '', true, '#4f8cff');
-    reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
-    if (route.fvgReturnIndex !== undefined) {
-        const returnBar = bars[route.fvgReturnIndex];
-        const returnX = xAt(args, route.fvgReturnIndex);
-        const returnY = returnBar ? priceY(args, (returnBar.high + returnBar.low) / 2) : Number.NaN;
-        stepMarker(returnX, returnY, '3', 'RETURN', true, '#30c88b');
-        reserveIct7StepMarker(labelLayout, ctx, returnX, returnY, 'RETURN');
-    } else {
-        const fvgMid = route.fvg ? (route.fvg.high + route.fvg.low) / 2 : route.chochPrice;
-        const returnX = endX - 26;
-        const returnY = priceY(args, fvgMid);
-        stepMarker(returnX, returnY, '3', 'RETURN', false, '#30c88b');
-        reserveIct7StepMarker(labelLayout, ctx, returnX, returnY, 'RETURN');
-    }
 
     // Dashed reference from the old confirmed swing to the sweep candle.
     const swingX = xAt(args, route.swingIndex);
@@ -1346,6 +1401,26 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         if (Number.isFinite(fvgTop) && Number.isFinite(fvgStartX)) {
             labelLayout.place(route.stage === 2 ? 'FVG - waiting here' : 'FVG', fvgStartX + 4, fvgTop, '#c6a6f2');
         }
+    }
+
+    // Compact markers stay attached to their event candles and sit just beyond
+    // the wick. The label layout keeps them clear of chart text and one another.
+    drawIct7StepMarker(ctx, labelLayout, sweepX, priceY(args, route.sweepWickPrice), route.sweepSide, '1', 'SWEEP', true, '#f2c94c');
+    const chochBar = bars[route.chochIndex];
+    const chochSide = bullish ? 'high' : 'low';
+    if (chochBar) {
+        drawIct7StepMarker(ctx, labelLayout, chochX, priceY(args, chochSide === 'high' ? chochBar.high : chochBar.low), chochSide, '2', '', true, '#4f8cff');
+    }
+    if (route.fvgReturnIndex !== undefined) {
+        const returnBar = bars[route.fvgReturnIndex];
+        const returnX = xAt(args, route.fvgReturnIndex);
+        const returnSide = bullish ? 'low' : 'high';
+        if (returnBar) {
+            drawIct7StepMarker(ctx, labelLayout, returnX, priceY(args, returnSide === 'high' ? returnBar.high : returnBar.low), returnSide, '3', 'RETURN', true, '#30c88b');
+        }
+    } else {
+        const fvgMid = route.fvg ? (route.fvg.high + route.fvg.low) / 2 : route.chochPrice;
+        drawIct7StepGuide(ctx, labelLayout, endX - 26, priceY(args, fvgMid), '3', 'RETURN', false, '#30c88b');
     }
 
     // Keep chart wording intentionally short; route details remain in the ICT 7 sidebar.
