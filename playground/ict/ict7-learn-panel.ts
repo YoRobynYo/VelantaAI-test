@@ -27,10 +27,10 @@ function dir(value: Ict7Direction | null | undefined): string {
   return value === 'bullish' ? 'UP' : value === 'bearish' ? 'DOWN' : '—';
 }
 function timePrice(bars: readonly Ict7Bar[], index: number | undefined, price: number | undefined): string {
-  if (index === undefined || price === undefined) return '❌';
+  if (index === undefined || price === undefined) return '—';
   const bar = bars[index];
   const when = bar ? new Date(bar.time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-  return `✅ ${when} · ${price}`;
+  return `${when} · ${price}`;
 }
 function render(body: HTMLElement, state: Ict7ChecklistState): void {
   const route = state.route;
@@ -39,9 +39,9 @@ function render(body: HTMLElement, state: Ict7ChecklistState): void {
     `<div class="row"><span>4h direction</span><b>${dir(state.directions.fourHour)}</b></div>`,
     `<div class="row"><span>1h direction</span><b>${dir(state.directions.oneHour)}</b></div>`,
     `<div class="row"><span>Daily direction</span><b>${dir(state.directions.daily)}</b></div>`,
-    `<div class="step"><b>${result(!!route || !!state.pendingSweep, 'Sweep')}</b><span>${route ? timePrice(state.bars, route.sweepIndex, route.sweepWickPrice) : state.pendingSweep ? timePrice(state.bars, state.pendingSweep.sweepIndex, state.pendingSweep.sweepPrice) : '❌'}</span></div>`,
-    `<div class="step"><b>${result(!!route, 'CHoCH')}</b><span>${route ? timePrice(state.bars, route.chochIndex, route.chochPrice) : '❌'}</span></div>`,
-    `<div class="step"><b>${result(!!route && route.fvgReturnIndex !== undefined, 'Return')}</b><span>${route?.fvgReturnIndex !== undefined ? timePrice(state.bars, route.fvgReturnIndex, route.fvg ? (route.fvg.low + route.fvg.high) / 2 : undefined) : '❌'}</span></div>`,
+    `<div class="step"><b>${result(!!route || !!state.pendingSweep, 'Sweep')}</b><span>${route ? timePrice(state.bars, route.sweepIndex, route.sweepWickPrice) : state.pendingSweep ? timePrice(state.bars, state.pendingSweep.sweepIndex, state.pendingSweep.sweepPrice) : '—'}</span></div>`,
+    `<div class="step"><b>${result(!!route, 'CHoCH')}</b><span>${route ? timePrice(state.bars, route.chochIndex, route.chochPrice) : '—'}</span></div>`,
+    `<div class="step"><b>${result(!!route && route.fvgReturnIndex !== undefined, 'Return')}</b><span>${route?.fvgReturnIndex !== undefined ? timePrice(state.bars, route.fvgReturnIndex, route.fvg ? (route.fvg.low + route.fvg.high) / 2 : undefined) : '—'}</span></div>`,
     state.waitingFor === 'Cancelled'
       ? '<div class="waiting"><b>Cancelled</b></div>'
       : `<div class="waiting"><b>Waiting for:</b> ${state.waitingFor}</div>`,

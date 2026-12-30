@@ -919,8 +919,15 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.fillStyle = 'rgba(190,198,210,0.85)';
             ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
             ctx.textAlign = 'left';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText(pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW', swingX + 4, swingY - 3);
+            const oldLevelLabel = pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW';
+            if (pending.direction === 'bearish') {
+                // Keep OLD HIGH below its level; the SWEEP word sits above the swept wick.
+                ctx.textBaseline = 'top';
+                ctx.fillText(oldLevelLabel, swingX + 4, swingY + 8);
+            } else {
+                ctx.textBaseline = 'bottom';
+                ctx.fillText(oldLevelLabel, swingX + 4, swingY - 3);
+            }
             // Orange stop/cancel level begins at the sweep wick.
             ctx.strokeStyle = '#f2ad4e';
             ctx.setLineDash([6, 4]);
