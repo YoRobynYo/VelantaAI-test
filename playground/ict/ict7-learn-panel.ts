@@ -24,70 +24,40 @@ const emptyState: Ict7ChecklistState = {
 };
 const panels = new Set<{ ctx: WidgetContext; body: HTMLElement; state: Ict7ChecklistState }>();
 
-function dir(value: Ict7Direction | null | undefined): string {
-  return value === 'bullish' ? 'UP' : value === 'bearish' ? 'DOWN' : '—';
-}
 function directionTriangle(value: Ict7Direction | null): string {
   return value === 'bullish' ? '▲' : value === 'bearish' ? '▼' : '—';
 }
-function pattern(direction: Ict7Direction | null, currentStep: number, completedStep: number): string {
-  const points = direction === 'bearish' ? [[20, 15], [75, 48], [130, 29]] : [[20, 44], [75, 12], [130, 32]];
-  const labels = ['SWEEP', 'TURN', 'RETURN'];
-  const path = points.map(([x, y]) => `${x},${y}`).join(' ');
-  const nodes = points.map(([x, y], index) => {
-    const step = index + 1;
-    const active = step === currentStep;
-    const done = step <= completedStep;
-    return `<g class="pattern-node ${done ? 'done' : ''} ${active ? 'here' : ''}"><circle class="glow" cx="${x}" cy="${y}" r="12"/><circle class="node" cx="${x}" cy="${y}" r="9"/><text class="number" x="${x}" y="${y + 0.5}">${step}</text><text class="node-label" x="${x}" y="62">${labels[index]}</text></g>`;
-  }).join('');
-  const color = direction === 'bullish' ? '#30c88b' : direction === 'bearish' ? '#f36f78' : '#9299a5';
-  return `<div class="pattern-card" aria-label="${direction === 'bullish' ? 'Buy' : direction === 'bearish' ? 'Sell' : 'Route'} 1-2-3 pattern"><div class="pattern-title"><b>1-2-3 route</b><span>${direction === 'bullish' ? 'BUY' : direction === 'bearish' ? 'SELL' : 'WAITING FOR SWEEP'}</span></div><svg viewBox="0 0 150 68" role="img"><polyline points="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".68"/>${nodes}</svg><small>${completedStep < 3 ? 'Waiting for 3' : 'You are here'}</small></div>`;
-}
-function timePrice(bars: readonly Ict7Bar[], index: number | undefined, price: number | undefined): string {
-  if (index === undefined || price === undefined) return '—';
-  const bar = bars[index];
-  const when = bar ? new Date(bar.time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-  return `${when} · ${price}`;
-}
 function render(body: HTMLElement, state: Ict7ChecklistState): void {
   const route = state.route;
-  const result = (ok: boolean, text: string) => `${ok ? '✅' : '❌'} ${text}`;
   const direction = route?.direction ?? state.pendingSweep?.direction ?? null;
-  const setupBanner = direction
-    ? `<div class="setup-banner" data-direction="${direction}" role="img" aria-label="${direction === 'bullish' ? 'Up' : 'Down'} setup">${direction === 'bullish' ? '▲' : '▼'}</div>`
-    : '';
+  const hasSetup = direction !== null;
+  const branch = !hasSetup ? 'none' : state.status === 'SIT OUT' ? 'no' : state.status === 'CANCELLED' ? 'none' : 'yes';
   const sitOutReason = state.status === 'SIT OUT' && direction
     ? explainIct7TimeframeDisagreement(direction, state.directions)
     : null;
-  const waitingText = sitOutReason ?? state.waitingFor;
-  const currentStep = route ? route.stage === 2 ? 3 : 3 : state.pendingSweep ? 2 : 1;
+  const waitingText = hasSetup ? sitOutReason ?? state.waitingFor : 'Waiting for a sweep';
   const completedStep = route ? route.stage : state.pendingSweep ? 1 : 0;
-  const lampState = state.status === 'READY' ? 'ready'
-    : state.status === 'SIT OUT' || state.status === 'CANCELLED' ? 'stop' : 'wait';
-  const signalDetail = state.rewardRiskRatio === null || state.rewardRiskRatio === undefined
-    ? '' : `<small>${state.rewardRiskRatio.toFixed(1)}× if entered now</small>`;
-  const waitingTitle = state.status === 'WAIT' ? 'Waiting for:'
-    : state.status === 'READY' ? 'Ready because:' : state.status === 'SIT OUT' ? '' : 'Cancelled:';
-  const timeframeSummary = `<div class="timeframe-summary"><span>4h <b data-direction="${state.directions.fourHour ?? 'unknown'}">${directionTriangle(state.directions.fourHour)}</b></span><span>1h <b data-direction="${state.directions.oneHour ?? 'unknown'}">${directionTriangle(state.directions.oneHour)}</b></span></div>`;
-  const rows = [
-    `<div class="row"><span>Daily direction · information only</span><b>${dir(state.directions.daily)}</b></div>`,
-    `<div class="step"><b>${result(!!route || !!state.pendingSweep, 'Sweep')}</b><span>${route ? timePrice(state.bars, route.sweepIndex, route.sweepWickPrice) : state.pendingSweep ? timePrice(state.bars, state.pendingSweep.sweepIndex, state.pendingSweep.sweepPrice) : '—'}</span></div>`,
-    `<div class="step"><b>${result(!!route, 'CHoCH')}</b><span>${route ? timePrice(state.bars, route.chochIndex, route.chochPrice) : '—'}</span></div>`,
-    `<div class="step"><b>${result(!!route && route.fvgReturnIndex !== undefined, 'Return')}</b><span>${route?.fvgReturnIndex !== undefined ? timePrice(state.bars, route.fvgReturnIndex, route.fvg ? (route.fvg.low + route.fvg.high) / 2 : undefined) : '—'}</span></div>`,
-    `<div class="waiting">${waitingTitle ? `<b>${waitingTitle}</b> ` : ''}${waitingText}</div>`,
-    route ? `<div class="levels"><span>Target</span><b>${route.targetPrice}</b><span>Cancel close</span><b>${route.invalidationPrice}</b></div>` : '',
-  ].join('');
+  const waitingStep = !hasSetup ? 0 : route?.stage === 2 ? 3 : state.pendingSweep ? 2 : 0;
+  const directions = `<div class="flow-box directions ${hasSetup ? '' : 'dim'}"><span>4h <b data-direction="${state.directions.fourHour ?? 'unknown'}">${directionTriangle(state.directions.fourHour)}</b></span><i>+</i><span>1h <b data-direction="${state.directions.oneHour ?? 'unknown'}">${directionTriangle(state.directions.oneHour)}</b></span></div>`;
+  const setupBox = `<div class="flow-box setup ${hasSetup ? '' : 'dim'}">${hasSetup ? `<b>Setup is ${direction === 'bullish' ? 'UP' : 'DOWN'}</b><span>do they match?</span>` : '<b>Waiting for a sweep</b>'}</div>`;
+  const outputs = `<svg viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"><path class="fork-trunk" d="M100 0v10"/><path class="fork-no" d="M100 10H48v24"/><path class="fork-yes" d="M100 10h52v24"/></svg><div class="fork-outcomes"><div class="outcome no"><small>no</small><b>SIT OUT</b></div><div class="outcome yes"><small>yes</small><b>${state.status === 'READY' ? 'READY' : 'WAIT'}</b></div></div>`;
+  const stepLabels = ['Sweep', 'CHoCH', 'Return'];
+  const steps = `<div class="steps">${stepLabels.map((label, index) => {
+    const step = index + 1;
+    const stepState = !hasSetup ? 'idle' : step <= completedStep ? 'done' : step === waitingStep ? 'active' : 'idle';
+    const mark = stepState === 'done' ? '✓' : '·';
+    return `<div class="step-box" data-state="${stepState}"><span class="step-mark">${mark}</span><b>${step}</b><small>${label}</small></div>`;
+  }).join('')}</div>`;
+  const reason = `<div class="reason" title="${waitingText}">${waitingText}</div>`;
   body.innerHTML = `<style>
-  .ict7-check{box-sizing:border-box;padding:14px;color:var(--vela-fg,#d1d4dc);font:12px/1.5 var(--vela-font-family,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif)}
-  .ict7-check *{box-sizing:border-box}.ict7-check .setup-banner{margin:0 0 8px;color:var(--setup-color);font-size:17px;font-weight:700;line-height:1}.ict7-check .setup-banner[data-direction=bullish]{--setup-color:#30c88b}.ict7-check .setup-banner[data-direction=bearish]{--setup-color:#f36f78}.ict7-check h3{margin:0 0 3px;font-size:14px}.ict7-check .sub{color:var(--vela-fg-muted,#9299a5);font-size:11px;margin-bottom:11px}
-  .ict7-check .timeframe-summary{display:flex;gap:14px;align-items:center;margin:0 0 10px;color:var(--vela-fg-muted,#9299a5);font-size:11px}.ict7-check .timeframe-summary b{margin-left:2px;font-size:12px}.ict7-check .timeframe-summary b[data-direction=bullish]{color:#30c88b}.ict7-check .timeframe-summary b[data-direction=bearish]{color:#f36f78}.ict7-check .timeframe-summary b[data-direction=unknown]{color:#9299a5}
-  .ict7-check .signal{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--vela-border-soft,#303642);border-radius:8px;background:var(--vela-surface-overlay,#1e222d);margin-bottom:10px}.ict7-check .signal-light{width:25px;height:25px;flex:0 0 25px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff9,transparent 36%),var(--lamp);box-shadow:0 0 13px var(--glow),inset 0 0 5px #fff6}.ict7-check .signal[data-state=ready]{--lamp:#30c88b;--glow:#30c88b99}.ict7-check .signal[data-state=wait]{--lamp:#f2c94c;--glow:#f2c94c99}.ict7-check .signal[data-state=stop]{--lamp:#f36f78;--glow:#f36f7899}.ict7-check .signal b{font-size:13px;letter-spacing:.06em}.ict7-check .signal .signal-status[data-status="SIT OUT"]{font-size:10px;letter-spacing:.02em}.ict7-check .signal small{margin-left:auto;color:var(--vela-fg-muted,#9299a5);font-size:11px}
-  .ict7-check .pattern-card{padding:8px 9px 6px;border:1px solid var(--vela-border-soft,#303642);border-radius:8px;margin-bottom:10px;background:var(--vela-surface-overlay,#1e222d)}.ict7-check .pattern-title{display:flex;justify-content:space-between;align-items:center}.ict7-check .pattern-title span{font-size:9px;font-weight:700;letter-spacing:.08em;color:var(--vela-fg-muted,#9299a5)}.ict7-check .pattern-card svg{display:block;width:100%;height:71px;overflow:visible}.ict7-check .pattern-node .node{fill:#171b24;stroke:#818996;stroke-width:1.5}.ict7-check .pattern-node .number{fill:#aab1bc;font-size:8px;font-weight:700;text-anchor:middle;dominant-baseline:middle}.ict7-check .pattern-node .node-label{fill:#9299a5;font-size:6px;font-weight:700;text-anchor:middle;letter-spacing:.05em}.ict7-check .pattern-node.done .node{fill:#253b36;stroke:#30c88b}.ict7-check .pattern-node.done .number,.ict7-check .pattern-node.done .node-label{fill:#d1d4dc}.ict7-check .pattern-node .glow{fill:transparent;stroke:transparent}.ict7-check .pattern-node.here .glow{fill:#f2c94c33;stroke:#f2c94c;stroke-width:1.5;filter:drop-shadow(0 0 4px #f2c94c)}.ict7-check .pattern-node.here .node{fill:#f2c94c;stroke:#fff2b0}.ict7-check .pattern-node.here .number{fill:#171b24}.ict7-check .pattern-card>small{display:block;text-align:center;color:#f2c94c;font-size:9px;line-height:1}
-  .ict7-check .row,.ict7-check .step,.ict7-check .levels{display:grid;grid-template-columns:1fr auto;gap:7px;padding:8px 0;border-bottom:1px solid var(--vela-border-soft,#303642)}
-  .ict7-check .row span,.ict7-check .step span,.ict7-check .levels span{color:var(--vela-fg-muted,#9299a5)}.ict7-check .step{grid-template-columns:75px 1fr}.ict7-check .step span{font-size:11px;text-align:right}
-  .ict7-check .waiting{margin-top:12px;padding:10px;border:1px solid var(--vela-border-soft,#303642);border-radius:6px;background:var(--vela-surface-overlay,#1e222d)}
-  .ict7-check .levels{grid-template-columns:1fr auto;margin-top:10px}.ict7-check .disclaimer{margin-top:15px;color:var(--vela-fg-muted,#9299a5);font-size:11px}
-  </style><section class="ict7-check" aria-label="ICT 7 selected chart checklist">${setupBanner}<h3>ICT 7 checklist</h3><div class="sub">Selected chart · ${state.timeframe || '—'}</div>${timeframeSummary}<div class="signal" data-state="${lampState}"><span class="signal-light" aria-hidden="true"></span><b class="signal-status" data-status="${state.status}">${state.status}</b>${signalDetail}</div>${pattern(direction, currentStep, completedStep)}${rows}<p class="disclaimer">Test scenario, not a prediction · No orders</p></section>`;
+  .ict7-check{box-sizing:border-box;height:100%;min-height:0;overflow:hidden;padding:10px;color:var(--vela-fg,#d1d4dc);font:12px/1.3 var(--vela-font-family,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);display:flex;flex-direction:column;gap:5px}
+  .ict7-check *{box-sizing:border-box}.ict7-check h3{margin:0;font-size:14px}.ict7-check .sub{color:var(--vela-fg-muted,#9299a5);font-size:10px;margin-top:-5px}
+  .ict7-check .flow-box{border:1px solid var(--vela-border-soft,#303642);border-radius:8px;background:var(--vela-surface-overlay,#1e222d);text-align:center}.ict7-check .flow-box.dim{opacity:.42}.ict7-check .directions{display:flex;align-items:center;justify-content:center;gap:11px;padding:8px;font-size:12px;font-weight:700}.ict7-check .directions i{font-style:normal;color:var(--vela-fg-muted,#9299a5);font-weight:400}.ict7-check .directions b{margin-left:3px;font-size:14px}.ict7-check [data-direction=bullish]{color:#30c88b}.ict7-check [data-direction=bearish]{color:#f36f78}.ict7-check [data-direction=unknown],.ict7-check .directions.dim [data-direction]{color:#9299a5}
+  .ict7-check .setup{min-height:48px;padding:8px;display:flex;flex-direction:column;justify-content:center;gap:2px}.ict7-check .setup b{font-size:13px}.ict7-check .setup span{color:var(--vela-fg-muted,#9299a5);font-size:10px}
+  .ict7-check .fork{margin-top:-5px}.ict7-check .fork svg{display:block;width:100%;height:27px;overflow:visible}.ict7-check .fork path{fill:none;stroke:#596170;stroke-width:1.5;transition:stroke .2s,opacity .2s}.ict7-check .fork[data-branch=no] .fork-no{stroke:#f36f78;opacity:1}.ict7-check .fork[data-branch=no] .fork-yes{opacity:.2}.ict7-check .fork[data-branch=yes] .fork-yes{stroke:#f2c94c;opacity:1}.ict7-check .fork[data-branch=yes][data-ready=true] .fork-yes{stroke:#30c88b}.ict7-check .fork[data-branch=yes] .fork-no{opacity:.2}.ict7-check .fork[data-branch=none] path{opacity:.25}.ict7-check .fork-outcomes{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:-1px}.ict7-check .outcome{border:1px solid var(--vela-border-soft,#303642);border-radius:7px;background:var(--vela-surface-overlay,#1e222d);padding:4px;text-align:center;display:flex;flex-direction:column;gap:1px;opacity:.38}.ict7-check .outcome small{font-size:9px;color:var(--vela-fg-muted,#9299a5)}.ict7-check .outcome b{font-size:11px;letter-spacing:.04em}.ict7-check .fork[data-branch=no] .outcome.no{opacity:1;border-color:#f36f78;color:#f36f78}.ict7-check .fork[data-branch=yes] .outcome.yes{opacity:1;border-color:var(--outcome-color);color:var(--outcome-color);--outcome-color:#f2c94c}.ict7-check .fork[data-branch=yes][data-ready=true] .outcome.yes{--outcome-color:#30c88b}
+  .ict7-check .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:1px}.ict7-check .step-box{position:relative;min-height:52px;border:1px solid var(--vela-border-soft,#303642);border-radius:7px;background:var(--vela-surface-overlay,#1e222d);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:#9299a5;opacity:.5}.ict7-check .step-box b{font-size:12px}.ict7-check .step-box small{font-size:9px}.ict7-check .step-mark{font-size:12px;line-height:12px}.ict7-check .step-box[data-state=done]{opacity:1;color:#30c88b;border-color:#30c88b88}.ict7-check .step-box[data-state=active]{opacity:1;color:#f2c94c;border-color:#f2c94c;animation:ict7-step-glow 2.4s ease-in-out infinite}.ict7-check .step-box[data-state=active] .step-mark{font-size:9px}@keyframes ict7-step-glow{0%,100%{box-shadow:0 0 2px #f2c94c22}50%{box-shadow:0 0 9px #f2c94c55}}
+  .ict7-check .reason{min-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--vela-border-soft,#303642);border-radius:6px;padding:5px 8px;color:var(--vela-fg,#d1d4dc);font-size:10px}.ict7-check .disclaimer{margin:0;color:var(--vela-fg-muted,#9299a5);font-size:10px}
+  </style><section class="ict7-check" aria-label="ICT 7 selected chart flow"><h3>ICT 7</h3><div class="sub">Selected chart · ${state.timeframe || '—'}</div>${directions}${setupBox}<div class="fork" data-branch="${branch}" data-ready="${state.status === 'READY'}">${outputs}</div>${steps}${reason}<p class="disclaimer">Test scenario, not a prediction</p></section>`;
 }
 
 export function setIct7ChecklistState(state: Ict7ChecklistState): void {
