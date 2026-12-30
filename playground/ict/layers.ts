@@ -89,6 +89,7 @@ type LayerPayload =
     | {
         kind: 'ict7';
         route: Ict7Route | null;
+        lastClosedIndex: number;
         timeframeCheck?: Ict7TimeframeCheck | null;
         timeframeLabel?: string;
         timeframeDirections?: Ict7TimeframeDirections | null;
@@ -242,6 +243,7 @@ function calculate(
             return {
                 kind: 'ict7',
                 route,
+                lastClosedIndex: bars.length - 1,
                 historicalSweeps: findIct7HistoricalSweeps(bars),
                 pendingSweep,
                 status: readiness.status,
@@ -1037,43 +1039,28 @@ function drawIct7SweepHighlight(ctx: CanvasRenderingContext2D, args: RendererLay
 function drawIct7HistoricalSweeps(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
     const { from, to } = visibleIndices(args, args.bars.length);
     if (to < from) return;
+    const firstRecentIndex = Math.max(0, payload.lastClosedIndex - 49);
+    const activeSweepIndex = payload.route?.sweepIndex ?? payload.pendingSweep?.sweepIndex;
     ctx.save();
     clipPlot(ctx, args);
     for (const sweep of payload.historicalSweeps) {
-        if (sweep.sweepIndex < from || sweep.sweepIndex > to) continue;
+        if (sweep.sweepIndex < from || sweep.sweepIndex > to
+            || sweep.sweepIndex < firstRecentIndex || sweep.sweepIndex > payload.lastClosedIndex
+            || sweep.sweepIndex === activeSweepIndex) continue;
         const candle = args.bars[sweep.sweepIndex];
         if (!candle) continue;
         const x = xAt(args, sweep.sweepIndex);
-        const swingX = xAt(args, sweep.swingIndex);
-        const levelY = priceY(args, sweep.swingPrice);
-        if (![x, swingX, levelY].every(Number.isFinite)) continue;
+        if (!Number.isFinite(x)) continue;
         const color = sweep.side === 'low' ? '#ffe16a' : '#43e5ff';
-        if (sweep.swingIndex < sweep.sweepIndex) {
-            ctx.strokeStyle = color;
-            ctx.globalAlpha = 0.78;
-            ctx.lineWidth = 1.25;
-            ctx.beginPath();
-            ctx.moveTo(swingX, levelY);
-            ctx.lineTo(x, levelY);
-            ctx.stroke();
-            ctx.globalAlpha = 1;
-        }
-        if (args.priceStyle !== 'candles') continue;
-        const geometry = candleGeometry(x, args.coords.bodySpacing(), args.coords.dpr);
-        const highY = priceY(args, candle.high);
-        const lowY = priceY(args, candle.low);
-        const openY = priceY(args, candle.open);
-        const closeY = priceY(args, candle.close);
-        const top = Math.min(openY, closeY);
-        const height = Math.max(1 / args.coords.dpr, Math.abs(closeY - openY));
-        ctx.strokeStyle = color;
+        const dotY = priceY(args, sweep.side === 'low' ? candle.low : candle.high)
+            + (sweep.side === 'low' ? 6 : -6);
+        if (!Number.isFinite(dotY)) continue;
+        ctx.globalAlpha = 0.58;
         ctx.fillStyle = color;
-        ctx.lineWidth = geometry.wickW;
         ctx.beginPath();
-        ctx.moveTo(geometry.center, highY);
-        ctx.lineTo(geometry.center, lowY);
-        ctx.stroke();
-        ctx.fillRect(geometry.bodyX, top, geometry.bodyW, height);
+        ctx.arc(x, dotY, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
     }
     ctx.restore();
 }
