@@ -913,23 +913,15 @@ function drawIct7Status(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, 
 
 function drawIct7SetupLabel(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, direction: Ict7Direction): void {
     const bullish = direction === 'bullish';
-    const text = bullish ? 'BUY SETUP ▲' : 'SELL SETUP ▼';
     const color = bullish ? '#30c88b' : '#f36f78';
     ctx.save();
-    ctx.font = '800 17px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const width = ctx.measureText(text).width + 20;
-    const height = 30;
-    const x = 8;
-    const y = Math.max(args.bounds.top + 3, Math.min(args.bounds.top + 31, args.bounds.top + args.bounds.height - height - 2));
-    ctx.fillStyle = 'rgba(10,15,25,0.9)';
-    ctx.fillRect(x, y, width, height);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+    ctx.font = '700 15px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = color;
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x + 10, y + height / 2);
+    const x = 17;
+    const y = args.bounds.top + 16;
+    ctx.fillText(bullish ? '▲' : '▼', x, y);
     ctx.restore();
 }
 
@@ -1196,10 +1188,9 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             const returnMarkerX = endX - 26;
             const returnMarkerY = closeY + 38;
             step(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
-            step(turnMarkerX, closeY, '2', 'TURN', false, '#4f8cff');
+            step(turnMarkerX, closeY, '2', '', false, '#4f8cff');
             step(returnMarkerX, returnMarkerY, '3', 'RETURN', false, '#30c88b');
             reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
-            reserveIct7StepMarker(labelLayout, ctx, turnMarkerX, closeY, 'TURN');
             reserveIct7StepMarker(labelLayout, ctx, returnMarkerX, returnMarkerY, 'RETURN');
             labelLayout.place(pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW', swingX, swingY, 'rgba(210,218,230,0.95)');
             labelLayout.place('LIQUIDITY CANDLE (sweep)', sweepX, priceY(args, pending.sweepPrice), '#ffe16a');
@@ -1272,9 +1263,8 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     const chochX = xAt(args, route.chochIndex);
     const chochY = priceY(args, route.chochPrice) + (bullish ? -22 : 22);
     stepMarker(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
-    stepMarker(chochX, chochY, '2', 'TURN', true, '#4f8cff');
+    stepMarker(chochX, chochY, '2', '', true, '#4f8cff');
     reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
-    reserveIct7StepMarker(labelLayout, ctx, chochX, chochY, 'TURN');
     if (route.fvgReturnIndex !== undefined) {
         const returnBar = bars[route.fvgReturnIndex];
         const returnX = xAt(args, route.fvgReturnIndex);
