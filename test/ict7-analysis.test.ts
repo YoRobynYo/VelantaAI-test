@@ -6,6 +6,7 @@ import {
   evaluateIct7TimeframeCheck,
   explainIct7NoRoute,
   explainIct7TimeframeDisagreement,
+  findIct7HistoricalSweeps,
   findIct7PendingSweep,
   type Ict7Bar,
 } from '../playground/ict/ict7-analysis';
@@ -56,6 +57,27 @@ function bullishRoute(): Ict7Bar[] {
 }
 
 describe('ICT7 possible routes analysis', () => {
+  it('finds historical low and high sweeps with their confirmed swing origins', () => {
+    const lowSweeps = findIct7HistoricalSweeps(bullishRoute());
+    const highSweeps = findIct7HistoricalSweeps(bearishRoute());
+
+    expect(lowSweeps).toContainEqual({ sweepIndex: 34, side: 'low', swingIndex: 27, swingPrice: 76 });
+    expect(highSweeps).toContainEqual({ sweepIndex: 34, side: 'high', swingIndex: 27, swingPrice: 124 });
+  });
+
+  it('keeps old qualifying sweeps in history independently of the active route age window', () => {
+    const bars = bearishRoute();
+    const padded = [...bars, ...Array.from({ length: 40 }, (_, i) => ({
+      time: (bars.length + i) * 60_000,
+      open: 90, high: 91, low: 89, close: 90,
+    }))];
+
+    expect(analyzeIct7(padded)).toBeNull();
+    expect(findIct7HistoricalSweeps(padded)).toContainEqual({
+      sweepIndex: 34, side: 'high', swingIndex: 27, swingPrice: 124,
+    });
+  });
+
   it('finds a bearish route at stage 2 after a high sweep and bearish CHoCH', () => {
     const route = analyzeIct7(bearishRoute());
 

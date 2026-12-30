@@ -32,6 +32,7 @@ import {
     evaluateIct7Readiness,
     evaluateIct7TimeframeCheck,
     explainIct7NoRoute,
+    findIct7HistoricalSweeps,
     findIct7PendingSweep,
     latestIct7StructureDirection,
     type Ict7Direction,
@@ -94,6 +95,7 @@ type LayerPayload =
         timeframeCheckEnabled?: boolean;
         timeframeLoading?: boolean;
         noRouteMessage?: string | null;
+        historicalSweeps: ReturnType<typeof findIct7HistoricalSweeps>;
         pendingSweep?: ReturnType<typeof findIct7PendingSweep>;
         status: Ict7SignalStatus;
         rewardRiskRatio: number | null;
@@ -240,6 +242,7 @@ function calculate(
             return {
                 kind: 'ict7',
                 route,
+                historicalSweeps: findIct7HistoricalSweeps(bars),
                 pendingSweep,
                 status: readiness.status,
                 rewardRiskRatio: readiness.rewardRiskRatio,
@@ -1015,7 +1018,7 @@ function drawIct7CandleOutline(ctx: CanvasRenderingContext2D, args: RendererLaye
     ctx.restore();
 }
 
-function drawIct7SweepHighlight(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, index: number): void {
+function drawIct7SweepHighlight(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, index: number, side: 'high' | 'low'): void {
     const bar = args.bars[index];
     const x = xAt(args, index);
     if (!bar || !Number.isFinite(x)) return;
@@ -1028,13 +1031,58 @@ function drawIct7SweepHighlight(ctx: CanvasRenderingContext2D, args: RendererLay
     const lowY = priceY(args, bar.low);
     if (![highY, lowY].every(Number.isFinite)) return;
     ctx.save();
-    ctx.fillStyle = 'rgba(255,220,80,0.18)';
+    const color = side === 'low' ? '#ffe16a' : '#43e5ff';
+    ctx.fillStyle = side === 'low' ? 'rgba(255,220,80,0.18)' : 'rgba(67,229,255,0.18)';
     ctx.fillRect(x - width / 2, Math.min(highY, lowY) - 3, width, Math.max(5, Math.abs(lowY - highY) + 6));
-    ctx.strokeStyle = '#ffe16a';
-    ctx.shadowColor = '#ffe16a';
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
     ctx.shadowBlur = 7;
     ctx.lineWidth = 2;
     ctx.strokeRect(x - width / 2 + 0.5, Math.min(highY, lowY) - 2.5, Math.max(1, width - 1), Math.max(4, Math.abs(lowY - highY) + 5));
+    ctx.restore();
+}
+
+function drawIct7HistoricalSweeps(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
+    const { from, to } = visibleIndices(args, args.bars.length);
+    if (to < from) return;
+    ctx.save();
+    clipPlot(ctx, args);
+    for (const sweep of payload.historicalSweeps) {
+        if (sweep.sweepIndex < from || sweep.sweepIndex > to) continue;
+        const candle = args.bars[sweep.sweepIndex];
+        if (!candle) continue;
+        const x = xAt(args, sweep.sweepIndex);
+        const swingX = xAt(args, sweep.swingIndex);
+        const levelY = priceY(args, sweep.swingPrice);
+        if (![x, swingX, levelY].every(Number.isFinite)) continue;
+        const color = sweep.side === 'low' ? '#ffe16a' : '#43e5ff';
+        if (sweep.swingIndex < sweep.sweepIndex) {
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.78;
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            ctx.moveTo(swingX, levelY);
+            ctx.lineTo(x, levelY);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+        }
+        if (args.priceStyle !== 'candles') continue;
+        const geometry = candleGeometry(x, args.coords.bodySpacing(), args.coords.dpr);
+        const highY = priceY(args, candle.high);
+        const lowY = priceY(args, candle.low);
+        const openY = priceY(args, candle.open);
+        const closeY = priceY(args, candle.close);
+        const top = Math.min(openY, closeY);
+        const height = Math.max(1 / args.coords.dpr, Math.abs(closeY - openY));
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = geometry.wickW;
+        ctx.beginPath();
+        ctx.moveTo(geometry.center, highY);
+        ctx.lineTo(geometry.center, lowY);
+        ctx.stroke();
+        ctx.fillRect(geometry.bodyX, top, geometry.bodyW, height);
+    }
     ctx.restore();
 }
 
@@ -1062,6 +1110,7 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     const route = payload.route;
     const { bars } = args;
     drawIct7Status(ctx, args, payload);
+    drawIct7HistoricalSweeps(ctx, args, payload);
     const setupDirection = route?.direction ?? payload.pendingSweep?.direction ?? null;
     if (setupDirection) drawIct7SetupLabel(ctx, args, setupDirection);
     if (bars.length === 0) return;
@@ -1081,10 +1130,10 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.save();
             clipPlot(ctx, args);
             const labelLayout = createIct7LabelLayout(ctx, args);
-            drawIct7SweepHighlight(ctx, args, pending.sweepIndex);
+            drawIct7SweepHighlight(ctx, args, pending.sweepIndex, pending.direction === 'bearish' ? 'high' : 'low');
             drawIct7CandleOutline(ctx, args, pending.swingIndex, 'rgba(210,218,230,0.9)');
             drawIct7CandleOutline(ctx, args, pending.closeLevelIndex, '#78aaff');
-            drawIct7CandleOutline(ctx, args, pending.sweepIndex, '#ffe16a', true);
+            drawIct7CandleOutline(ctx, args, pending.sweepIndex, pending.direction === 'bearish' ? '#43e5ff' : '#ffe16a', true);
             // The swept old high/low is shown only from its pivot to the sweep candle.
             ctx.strokeStyle = 'rgba(190,198,210,0.72)';
             ctx.lineWidth = 1;
@@ -1180,7 +1229,7 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     clipPlot(ctx, args);
     const labelLayout = createIct7LabelLayout(ctx, args);
 
-    drawIct7SweepHighlight(ctx, args, route.sweepIndex);
+    drawIct7SweepHighlight(ctx, args, route.sweepIndex, route.sweepSide);
     if (payload.status === 'READY') {
         const futureWidth = Math.max(0, endX - lastX);
         ctx.fillStyle = 'rgba(243,111,120,0.16)';
@@ -1302,7 +1351,7 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     // visible, including all three candles that form the FVG.
     drawIct7CandleOutline(ctx, args, route.swingIndex, 'rgba(210,218,230,0.95)');
     drawIct7CandleOutline(ctx, args, route.chochIndex, '#78aaff');
-    drawIct7CandleOutline(ctx, args, route.sweepIndex, '#ffe16a', true);
+    drawIct7CandleOutline(ctx, args, route.sweepIndex, route.sweepSide === 'low' ? '#ffe16a' : '#43e5ff', true);
     if (route.fvg) {
         for (const index of [route.fvg.startIndex, route.fvg.startIndex + 1, route.fvg.confirmedIndex]) {
             drawIct7CandleOutline(ctx, args, index, '#c6a6f2');

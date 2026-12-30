@@ -143,6 +143,27 @@ export interface Ict7PendingSweep {
   closeLevelIndex: number;
 }
 
+export interface Ict7HistoricalSweep {
+  /** Closed candle that swept a confirmed swing. */
+  sweepIndex: number;
+  side: Ict7SweepSide;
+  swingIndex: number;
+  swingPrice: number;
+}
+
+/** Return every sweep in the supplied closed-bar history, independent of the
+ * active route's age window. The same confirmed-swing and sweep rule used by
+ * route analysis is shared here. */
+export function findIct7HistoricalSweeps(bars: readonly Ict7Bar[]): Ict7HistoricalSweep[] {
+  if (bars.length === 0) return [];
+  return findSweeps(bars, findConfirmedSwings(bars)).map(({ index, side, swing }) => ({
+    sweepIndex: index,
+    side,
+    swingIndex: swing.index,
+    swingPrice: swing.price,
+  }));
+}
+
 export type Ict7SignalStatus = 'READY' | 'WAIT' | 'SIT OUT' | 'CANCELLED';
 
 export interface Ict7Readiness {
