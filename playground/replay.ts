@@ -8,6 +8,15 @@ const ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stro
 const PIN_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 2 6 0-1 4 2 2v1H4V8l2-2-1-4Z"/><path d="m8 9 0 5"/></svg>';
 const CLOSE_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
 const CALENDAR_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="11" rx="1.5"/><path d="M5 2v3M11 2v3M2 6.5h12"/></svg>';
+const REPLAY_CROSSHAIR_OVERRIDE = {
+    vertical: true,
+    horizontal: false,
+    color: '#2f81ff',
+    width: 2,
+    style: 'solid',
+    opacity: 1,
+    shadeRight: { color: '#111722', opacity: 1 },
+};
 
 const CSS = `
 .vela-replay-hint {
@@ -149,7 +158,7 @@ function openReplayBar(ctx: WidgetContext): void {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Bar replay controls');
     bar.innerHTML = `
-        <button class="vela-replay-start" data-role="start-bar" type="button" title="Choose a candle to start replay">Start bar</button>
+        <button class="vela-replay-start" data-role="start-bar" type="button" title="Lock the blue replay start line">Choose start</button>
         <span class="vela-replay-separator" aria-hidden="true"></span>
         <button data-role="back" type="button" title="Back one candle" aria-label="Back one candle">◂|</button>
         <button class="vela-replay-primary" data-role="play" type="button" title="Play replay" aria-label="Play replay">▶</button>
@@ -165,7 +174,7 @@ function openReplayBar(ctx: WidgetContext): void {
     `;
     const hint = doc.createElement('div');
     hint.className = 'vela-replay-hint';
-    hint.textContent = 'Bar replay: click a candle to start from it (Esc cancels)';
+    hint.textContent = 'Move the blue line to choose a start, then press Play';
     const datePopover = doc.createElement('div');
     datePopover.className = 'vela-replay-date-popover';
     datePopover.hidden = true;
@@ -208,23 +217,37 @@ function openReplayBar(ctx: WidgetContext): void {
     const initialTimeframe = replayTimeframeOption(ctx.timeframe);
     timeframeSelect.value = initialTimeframe;
     dateInput.value = localDateValue(chart.replay.bounds?.last ?? Date.now());
+    const canStyleCrosshair = chart.renderer.supports('crosshairOverride');
+    const previousCrosshairOverride = canStyleCrosshair ? chart.renderer.get('crosshairOverride') : undefined;
+    if (canStyleCrosshair) chart.renderer.set('crosshairOverride', REPLAY_CROSSHAIR_OVERRIDE);
 
     let disposed = false;
     let picking = false;
     let switching = false;
+    let previewTime: number | null = chart.replay.bounds?.last == null ? null : chart.replay.bounds.last - 1;
     let replayDayEnd: number | null = null;
     let offPick: (() => void) | null = null;
 
     const setStatus = (message: string): void => { status.textContent = message; };
+    const setReplayCursor = (time: number | null): void => {
+        if (chart.renderer.supportsExternalCrosshair) chart.renderer.setExternalCrosshair(time);
+    };
     const update = (): void => {
         const state: ReplayState = chart.replay.state;
         backButton.disabled = !state.active || state.cursorTime == null;
         nextButton.disabled = !state.active || state.nextTime == null || (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd));
-        playButton.disabled = !state.active || state.nextTime == null;
+        playButton.disabled = switching || (state.active ? state.nextTime == null : previewTime == null);
         pauseButton.disabled = !state.active || !state.playing;
-        startButton.textContent = picking ? 'Choose candle…' : 'Start bar';
+        startButton.textContent = picking ? 'Lock start' : 'Choose start';
         startButton.setAttribute('aria-pressed', String(picking));
     };
+    const offHover = chart.renderer.onCrosshairMove(({ time }) => {
+        if (!picking || time == null) return;
+        previewTime = time;
+        setReplayCursor(time);
+        setStatus(`Start at ${formatTime(time)} · press Play`);
+        update();
+    });
 
     const stopPicking = (): void => {
         picking = false;
@@ -234,16 +257,29 @@ function openReplayBar(ctx: WidgetContext): void {
         update();
     };
 
-    const startAt = async (time: number): Promise<void> => {
+    const startAt = async (time: number, playImmediately = false): Promise<void> => {
         stopPicking();
+        previewTime = time;
+        setReplayCursor(time);
         replayDayEnd = replayDayBoundsAt(time).dayEnd;
         setStatus(`Starting at ${formatTime(time)}…`);
         try {
             await chart.replay.start({ from: time });
             if (disposed) return;
+            const state = chart.replay.state;
+            previewTime = state.cursorTime ?? time;
+            setReplayCursor(previewTime);
             const activeTimeframe = chart.market.timeframe ?? '30';
-            setStatus(`Paused at ${formatTime(chart.replay.state.cursorTime)} · ${FRAME_LABEL[activeTimeframe] ?? activeTimeframe}`);
+            setStatus(`Paused at ${formatTime(state.cursorTime)} · ${FRAME_LABEL[activeTimeframe] ?? activeTimeframe}`);
             update();
+            if (playImmediately) {
+                if (state.nextTime == null || (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd))) {
+                    setStatus('No more candles in this day. Move the line to an earlier candle.');
+                    return;
+                }
+                chart.replay.play(SPEEDS[speedSelect.value] ?? 200);
+                setStatus('Playing…');
+            }
         } catch (error) {
             setStatus(error instanceof Error ? error.message : 'Could not start replay.');
         }
@@ -254,16 +290,21 @@ function openReplayBar(ctx: WidgetContext): void {
         picking = true;
         hint.hidden = false;
         datePopover.hidden = true;
+        if (previewTime == null && chart.replay.bounds) previewTime = chart.replay.bounds.last - 1;
+        setReplayCursor(previewTime);
         offPick?.();
         offPick = chart.renderer.onClick(({ time }) => {
             if (!picking) return;
             if (time == null) {
-                setStatus('Click on a candle in the chart.');
+                setStatus('Move the blue line onto a candle, then press Play.');
                 return;
             }
-            void startAt(time);
+            previewTime = time;
+            setReplayCursor(time);
+            setStatus(`Start at ${formatTime(time)} · press Play`);
+            update();
         });
-        setStatus('Click a candle to choose the replay start.');
+        setStatus('Move the blue line to choose where replay starts.');
         update();
     };
 
@@ -295,7 +336,7 @@ function openReplayBar(ctx: WidgetContext): void {
             });
             await marketChanged;
             if (!disposed) {
-                setStatus(`Using ${FRAME_LABEL[nextTimeframe]} candles. Click a candle to start.`);
+                setStatus(`Using ${FRAME_LABEL[nextTimeframe]} candles. Move the blue line, then press Play.`);
                 if (picking) beginPicking();
             }
         } catch (error) {
@@ -310,13 +351,19 @@ function openReplayBar(ctx: WidgetContext): void {
 
     const offStep = chart.on('replay:step', (event) => {
         const state = chart.replay.state;
+        previewTime = state.cursorTime ?? event.cursorTime;
+        setReplayCursor(previewTime);
         if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
             chart.replay.pause();
             setStatus(`End of selected day · last candle ${formatTime(event.cursorTime)}`);
         }
         update();
     });
-    const offStart = chart.on('replay:start', () => update());
+    const offStart = chart.on('replay:start', ({ cursorTime }) => {
+        previewTime = cursorTime;
+        setReplayCursor(cursorTime);
+        update();
+    });
     const offPlay = chart.on('replay:play', () => update());
     const offPause = chart.on('replay:pause', () => update());
     const offEnd = chart.on('replay:end', ({ reason }) => {
@@ -329,7 +376,9 @@ function openReplayBar(ctx: WidgetContext): void {
         disposed = true;
         stopPicking();
         if (chart.replay.state.active) chart.replay.stop();
-        offStep(); offStart(); offPlay(); offPause(); offEnd();
+        offHover(); offStep(); offStart(); offPlay(); offPause(); offEnd();
+        setReplayCursor(null);
+        if (canStyleCrosshair) chart.renderer.set('crosshairOverride', previousCrosshairOverride);
         doc.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('resize', positionControls);
         doc.removeEventListener('scroll', positionControls, true);
@@ -352,7 +401,7 @@ function openReplayBar(ctx: WidgetContext): void {
     startButton.addEventListener('click', () => {
         if (picking) {
             stopPicking();
-            setStatus('Replay selection cancelled.');
+            setStatus(previewTime == null ? 'Move the blue line over a candle first.' : `Start at ${formatTime(previewTime)} · press Play`);
         } else {
             beginPicking();
         }
@@ -362,13 +411,20 @@ function openReplayBar(ctx: WidgetContext): void {
         if (!state.active || state.cursorTime == null) return;
         chart.replay.pause();
         void chart.replay.start({ from: state.cursorTime - 1 }).then(() => {
-            setStatus(`Paused at ${formatTime(chart.replay.state.cursorTime)}.`);
+            const cursorTime = chart.replay.state.cursorTime;
+            previewTime = cursorTime;
+            setReplayCursor(cursorTime);
+            setStatus(`Paused at ${formatTime(cursorTime)}.`);
             update();
         });
     });
     playButton.addEventListener('click', () => {
         const state = chart.replay.state;
-        if (!state.active || state.nextTime == null) return;
+        if (!state.active) {
+            if (previewTime != null) void startAt(previewTime, true);
+            return;
+        }
+        if (state.nextTime == null) return;
         if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
             setStatus('End of selected day. Choose another candle or date.');
             return;
