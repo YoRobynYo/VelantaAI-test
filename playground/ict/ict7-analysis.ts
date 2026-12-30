@@ -73,6 +73,20 @@ export function explainIct7TimeframeDisagreement(
   return `SIT OUT: setup is ${setup}; 4h is ${fourHourText} and 1h is ${oneHourText}`;
 }
 
+/** Explain why the higher-timeframe direction check cannot yet be evaluated. */
+export function explainIct7TimeframeUnavailable(input: {
+  supported: boolean;
+  loading: boolean;
+  directions: Ict7TimeframeDirections;
+}): string | null {
+  if (!input.supported) return 'Switch to 5m, 15m or 30m for the 4h/1h check';
+  if (input.loading) return 'Loading higher-timeframe data…';
+  if (input.directions.fourHour === null || input.directions.oneHour === null) {
+    return '4h/1h direction not available yet';
+  }
+  return null;
+}
+
 /** Compute latest BOS/CHoCH direction for 4h, 1h and daily closed-bar series. */
 export function analyzeIct7TimeframeCheck(
   route: Ict7Direction,
@@ -107,7 +121,7 @@ export interface Ict7Route {
   chochPrice: number;
   /** FVG created by the post-CHoCH move, if price has returned to it. */
   fvg?: FairValueGap;
-  /** First candle after the CHoCH whose range returns to the FVG, if any. */
+  /** First candle after both the CHoCH and FVG confirmation whose range returns to the FVG, if any. */
   fvgReturnIndex?: number;
   /** 2 = sweep + CHoCH done, awaiting the FVG return. 3 = price has returned. */
   stage: 2 | 3;
@@ -336,18 +350,18 @@ export function analyzeIct7(
 
     const invalidationPrice = sweep.wickPrice;
 
-    // FVG created by the move that produced the CHoCH (confirmed at or before
-    // the CHoCH candle, in the route direction), then the first later candle
-    // whose range returns into it.
+    // FVG created by the move that produced the CHoCH (confirmed no later than
+    // the next candle, in the route direction), then the first candle after
+    // both events whose range returns into it.
     const gap = gaps.find(
       (candidate) =>
         candidate.direction === direction
         && candidate.confirmedIndex >= sweep.index
-        && candidate.confirmedIndex <= choch.index,
+        && candidate.confirmedIndex <= choch.index + 1,
     );
     let fvgReturnIndex: number | undefined;
     if (gap) {
-      for (let index = choch.index + 1; index < bars.length; index += 1) {
+      for (let index = Math.max(choch.index, gap.confirmedIndex) + 1; index < bars.length; index += 1) {
         const bar = bars[index]!;
         if (bar.low <= gap.high && bar.high >= gap.low) {
           fvgReturnIndex = index;

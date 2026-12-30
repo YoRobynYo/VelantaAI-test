@@ -6,6 +6,7 @@ import {
   evaluateIct7TimeframeCheck,
   explainIct7NoRoute,
   explainIct7TimeframeDisagreement,
+  explainIct7TimeframeUnavailable,
   findIct7HistoricalSweeps,
   findIct7PendingSweep,
   type Ict7Bar,
@@ -129,6 +130,20 @@ describe('ICT7 possible routes analysis', () => {
     const route = analyzeIct7(bars);
     expect(route?.stage).toBe(3);
     expect(route?.fvgReturnIndex).toBe(46);
+  });
+
+  it('accepts an FVG confirmed one candle after CHoCH and waits for a later return candle', () => {
+    const bars = [
+      ...bearishRoute().slice(0, 40),
+      { time: 40 * 60_000, open: 116, high: 119, low: 116, close: 118 },
+      { time: 41 * 60_000, open: 112, high: 114, low: 109, close: 111 },
+      { time: 42 * 60_000, open: 112, high: 118, low: 111, close: 116 },
+    ];
+    const gap = { direction: 'bearish' as const, low: 115, high: 120, startIndex: 37, confirmedIndex: 40 };
+
+    const route = analyzeIct7(bars, { gaps: [gap] });
+    expect(route).toMatchObject({ stage: 3, chochIndex: 39, fvgReturnIndex: 42 });
+    expect(analyzeIct7(bars, { gaps: [{ ...gap, confirmedIndex: 41 }] })?.fvg).toBeUndefined();
   });
 
   it('removes the route when a candle closes beyond the sweep wick (invalidation)', () => {
@@ -267,6 +282,24 @@ describe('ICT7 possible routes analysis', () => {
     });
 
     expect(check.agreement).toBe('insufficient-data');
+  });
+
+  it('explains loading, unavailable directions, and unsupported timeframes without implying low reward/risk', () => {
+    const directions = { fourHour: null, oneHour: null, daily: null };
+    expect(explainIct7TimeframeUnavailable({ supported: true, loading: true, directions }))
+      .toBe('Loading higher-timeframe data…');
+    expect(explainIct7TimeframeUnavailable({ supported: true, loading: false, directions }))
+      .toBe('4h/1h direction not available yet');
+    expect(explainIct7TimeframeUnavailable({
+      supported: false,
+      loading: false,
+      directions: { fourHour: 'bullish', oneHour: 'bullish', daily: null },
+    })).toBe('Switch to 5m, 15m or 30m for the 4h/1h check');
+    expect(explainIct7TimeframeUnavailable({
+      supported: true,
+      loading: false,
+      directions: { fourHour: 'bullish', oneHour: 'bullish', daily: null },
+    })).toBeNull();
   });
 
   it('lights green only for a completed route when 4h and 1h agree and reward is at least 2x risk', () => {

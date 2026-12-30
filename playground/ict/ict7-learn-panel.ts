@@ -17,6 +17,8 @@ export interface Ict7ChecklistState {
   waitingFor: string;
   status: Ict7SignalStatus;
   rewardRiskRatio?: number | null;
+  timeframeLoading?: boolean;
+  timeframeSupported?: boolean;
 }
 
 const emptyState: Ict7ChecklistState = {
@@ -27,15 +29,25 @@ const panels = new Set<{ ctx: WidgetContext; body: HTMLElement; state: Ict7Check
 function directionTriangle(value: Ict7Direction | null): string {
   return value === 'bullish' ? '▲' : value === 'bearish' ? '▼' : '—';
 }
+
+export function getIct7ChecklistBranch(state: Pick<Ict7ChecklistState, 'route' | 'pendingSweep' | 'status' | 'directions' | 'timeframeLoading' | 'timeframeSupported'>): 'none' | 'no' | 'yes' {
+  const hasSetup = (state.route?.direction ?? state.pendingSweep?.direction) !== undefined;
+  const directionsKnown = state.directions.fourHour !== null && state.directions.oneHour !== null;
+  if (!hasSetup || state.status === 'CANCELLED' || state.timeframeLoading || state.timeframeSupported === false || !directionsKnown) {
+    return 'none';
+  }
+  return state.status === 'SIT OUT' ? 'no' : 'yes';
+}
+
 function render(body: HTMLElement, state: Ict7ChecklistState): void {
   const route = state.route;
   const direction = route?.direction ?? state.pendingSweep?.direction ?? null;
   const hasSetup = direction !== null;
-  const branch = !hasSetup ? 'none' : state.status === 'SIT OUT' ? 'no' : state.status === 'CANCELLED' ? 'none' : 'yes';
+  const branch = getIct7ChecklistBranch(state);
   const sitOutReason = state.status === 'SIT OUT' && direction
     ? explainIct7TimeframeDisagreement(direction, state.directions)?.replace(/^SIT OUT:\s*/i, '') ?? null
     : null;
-  const waitingText = hasSetup ? sitOutReason ?? state.waitingFor : 'Waiting for a sweep';
+  const waitingText = sitOutReason ?? state.waitingFor;
   const completedStep = route ? route.stage : state.pendingSweep ? 1 : 0;
   const waitingStep = !hasSetup ? 0 : route?.stage === 2 ? 3 : state.pendingSweep ? 2 : 0;
   const directions = `<div class="flow-box directions ${hasSetup ? '' : 'dim'}"><span>4h <b data-direction="${state.directions.fourHour ?? 'unknown'}">${directionTriangle(state.directions.fourHour)}</b></span><i>+</i><span>1h <b data-direction="${state.directions.oneHour ?? 'unknown'}">${directionTriangle(state.directions.oneHour)}</b></span></div>`;

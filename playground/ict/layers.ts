@@ -32,6 +32,7 @@ import {
     evaluateIct7Readiness,
     evaluateIct7TimeframeCheck,
     explainIct7NoRoute,
+    explainIct7TimeframeUnavailable,
     findIct7HistoricalSweeps,
     findIct7PendingSweep,
     latestIct7StructureDirection,
@@ -105,7 +106,7 @@ type LayerPayload =
 
 const ICT2_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]);
 const ICT3_ALLOWED_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 60 * 60_000]);
-const ICT7_TIMEFRAME_CHECK_INTERVALS = new Set([5 * 60_000, 15 * 60_000]);
+const ICT7_TIMEFRAME_CHECK_INTERVALS = new Set([5 * 60_000, 15 * 60_000, 30 * 60_000]);
 const ICT7_TIMEFRAME_REFRESH_MS = 5 * 60_000;
 const ICT5_ORDER_BLOCK_SETTINGS = {
     ...DEFAULT_REFERENCE_ORDER_BLOCK_SETTINGS,
@@ -118,6 +119,10 @@ const ICT5_ORDER_BLOCK_SETTINGS = {
 
 function intervalFor(timeframe: string): number {
     return timeframeMs(timeframe);
+}
+
+export function isIct7TimeframeCheckSupported(timeframe: string): boolean {
+    return ICT7_TIMEFRAME_CHECK_INTERVALS.has(intervalFor(timeframe));
 }
 
 function closedBars(ctx: NativeIndicatorContext): IctCandle[] {
@@ -207,9 +212,9 @@ function calculate(
                 : ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES;
             const timeframeCheckEnabled = inputs.timeframeCheck !== false;
             const interval = intervalFor(ctx.timeframe);
-            const timeframeEligible = ICT7_TIMEFRAME_CHECK_INTERVALS.has(interval);
+            const timeframeEligible = isIct7TimeframeCheckSupported(ctx.timeframe);
             const showTimeframeCheck = timeframeCheckEnabled && timeframeEligible;
-            const timeframeLabel = interval === 5 * 60_000 ? '5m' : '15m';
+            const timeframeLabel = interval === 5 * 60_000 ? '5m' : interval === 15 * 60_000 ? '15m' : interval === 30 * 60_000 ? '30m' : ctx.timeframe;
             const route = analyzeIct7(bars, { maxSweepAgeCandles });
             const directions = ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null };
             const pendingSweep = route ? null : findIct7PendingSweep(bars, { maxSweepAgeCandles });
@@ -226,19 +231,26 @@ function calculate(
                 loading: timeframeEligible && ict7TimeframeLoading,
             });
             const directionDisagrees = readiness.status === 'SIT OUT';
-            const waitingFor = timeframeEligible && ict7TimeframeLoading
-                ? 'Loading higher-timeframe data…'
-                : readiness.status === 'CANCELLED' ? 'Cancelled'
-                    : directionDisagrees ? 'Awaiting signal: timeframes disagree'
-                        : route ? (route.stage === 2 ? 'Return to the shaded FVG'
-                            : readiness.status === 'READY' ? 'Ready: step 3 complete · 4h/1h agree · R:R ≥ 2×'
-                                : `Waiting: reward/risk below 2×${readiness.rewardRiskRatio === null ? '' : ` (now ${readiness.rewardRiskRatio.toFixed(1)}×)`}`)
-                            : noRouteMessage ?? 'No recent sweep';
+            const timeframeUnavailableMessage = explainIct7TimeframeUnavailable({
+                supported: timeframeEligible,
+                loading: ict7TimeframeLoading,
+                directions,
+            });
+            const waitingFor = readiness.status === 'CANCELLED' ? 'Cancelled'
+                : timeframeUnavailableMessage ?? (directionDisagrees ? 'Awaiting signal: timeframes disagree'
+                    : route ? (route.stage === 2 ? 'Return to the shaded FVG'
+                        : readiness.status === 'READY' ? 'Ready: step 3 complete · 4h/1h agree · R:R ≥ 2×'
+                            : readiness.rewardRiskRatio !== null && readiness.rewardRiskRatio < 2
+                                ? `Waiting: reward/risk below 2× (now ${readiness.rewardRiskRatio.toFixed(1)}×)`
+                                : readiness.rewardRiskRatio === null ? 'Reward/risk not available at this price' : 'Waiting for timeframe agreement')
+                        : noRouteMessage ?? 'No recent sweep');
             setIct7ChecklistState({
                 symbol: ctx.symbol, timeframe: ctx.timeframe,
                 bars, route, pendingSweep, directions, waitingFor,
                 status: readiness.status,
                 rewardRiskRatio: readiness.rewardRiskRatio,
+                timeframeLoading: timeframeEligible && ict7TimeframeLoading,
+                timeframeSupported: timeframeEligible,
             });
             return {
                 kind: 'ict7',
@@ -1800,7 +1812,7 @@ class IctIndicator implements NativeIndicator {
         if (
             this.type !== ICT_LAYER_TYPES.ict7
             || !ctx
-            || !ICT7_TIMEFRAME_CHECK_INTERVALS.has(intervalFor(ctx.timeframe))
+            || !isIct7TimeframeCheckSupported(ctx.timeframe)
             || !ctx.fetchSeries
         ) return Promise.resolve();
         if (this.ict7TimeframeFetch) return this.ict7TimeframeFetch;
@@ -1889,7 +1901,7 @@ export function registerIctLayers(): void {
                     step: 1,
                 }, {
                     key: 'timeframeCheck',
-                    title: 'Higher-timeframe check (5m / 15m only)',
+                    title: 'Higher-timeframe check (5m / 15m / 30m)',
                     type: 'bool',
                     defval: true,
                 }, {
@@ -1899,7 +1911,7 @@ export function registerIctLayers(): void {
                     defval: false,
                 }]
                 : [],
-            defaultInputs: () => type === ICT_LAYER_TYPES.ict7
+            defaultInputs: (): Record<string, InputValue> => type === ICT_LAYER_TYPES.ict7
                 ? { maxSweepAgeCandles: ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES, timeframeCheck: true, learnMode: false }
                 : {},
             create: () => new IctIndicator(type),
