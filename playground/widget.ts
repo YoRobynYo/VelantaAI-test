@@ -26,6 +26,7 @@ import { registerIctLayers } from './ict/layers';
 import { registerIctMenu } from './ict/menu';
 import { ICT7_LEARN_ICON, ICT7_LEARN_PANEL_ID, registerIct7LearnPanel } from './ict/ict7-learn-panel';
 import { registerTradeTicket } from './trade-ticket';
+import { registerReplayAction } from './replay';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
 // its last group ("Custom tools"). See custom-drawings.ts.
@@ -49,6 +50,7 @@ registerIctLayers();
 registerIctMenu();
 registerIct7LearnPanel();
 registerTradeTicket();
+registerReplayAction();
 
 let ws!: VelaWorkspace;
 ws = new VelaWorkspace('#chart', {
@@ -77,7 +79,7 @@ ws = new VelaWorkspace('#chart', {
     // Pin ICT Layers as its own top-bar dropdown after Undo/Redo; it is not part of the
     // built-in indicator picker or the generic actions overflow.
     topbar: {
-        left: ['symbol', 'compare', 'timeframes', 'style', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers', 'layout'],
+        left: ['symbol', 'compare', 'timeframes', 'style', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers', 'layout', 'playground.replay'],
         right: ['actions', 'alerts', 'panels', 'screenshot', 'fullscreen'],
     },
     // No script manifest: the indicators dialog lists the built-in catalog only. Scripts
