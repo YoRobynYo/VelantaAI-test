@@ -120,6 +120,41 @@ describe('ICT7 possible routes analysis', () => {
     expect(analyzeIct7(bullishInvalidated)).toBeNull();
   });
 
+  it('cancels a pending sweep immediately when a close passes the wick, in both directions', () => {
+    const bearishInvalidatedBeforeChoch = [
+      ...bearishRoute().slice(0, 37),
+      { time: 37 * 60_000, open: 128, high: 130, low: 126, close: 128 },
+    ];
+    const bullishInvalidatedBeforeChoch = [
+      ...bullishRoute().slice(0, 37),
+      { time: 37 * 60_000, open: 72, high: 74, low: 70, close: 72 },
+    ];
+
+    for (const bars of [bearishInvalidatedBeforeChoch, bullishInvalidatedBeforeChoch]) {
+      expect(analyzeIct7(bars)).toBeNull();
+      expect(findIct7PendingSweep(bars)).toBeNull();
+      expect(explainIct7NoRoute(bars)).toBe('Cancelled');
+    }
+  });
+
+  it('cancels a returned stage-3 route when a later close passes its wick, in both directions', () => {
+    const bearishInvalidatedAfterReturn = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 118, high: 121, low: 116, close: 118 },
+      { time: 47 * 60_000, open: 128, high: 130, low: 126, close: 128 },
+    ];
+    const bullishInvalidatedAfterReturn = [
+      ...bullishRoute(),
+      { time: 46 * 60_000, open: 84, high: 85, low: 82, close: 84 },
+      { time: 47 * 60_000, open: 72, high: 74, low: 70, close: 72 },
+    ];
+
+    expect(analyzeIct7(bearishInvalidatedAfterReturn)).toBeNull();
+    expect(analyzeIct7(bullishInvalidatedAfterReturn)).toBeNull();
+    expect(explainIct7NoRoute(bearishInvalidatedAfterReturn)).toBe('Cancelled');
+    expect(explainIct7NoRoute(bullishInvalidatedAfterReturn)).toBe('Cancelled');
+  });
+
   it('removes the route once the target swing is hit', () => {
     const bars = [
       ...bearishRoute(),

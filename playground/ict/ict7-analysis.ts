@@ -160,6 +160,14 @@ function findSweeps(
   return sweeps.sort((a, b) => a.index - b.index || a.swing.index - b.swing.index);
 }
 
+function sweepWasInvalidated(sweep: SweepCandidate, bars: readonly Ict7Bar[]): boolean {
+  for (let index = sweep.index + 1; index < bars.length; index += 1) {
+    const close = bars[index]!.close;
+    if (sweep.side === 'high' ? close > sweep.wickPrice : close < sweep.wickPrice) return true;
+  }
+  return false;
+}
+
 /**
  * The route target: the nearest confirmed swing in the route direction beyond
  * the CHoCH level that price has not reached since the CHoCH. Swings price has
@@ -225,6 +233,7 @@ export function analyzeIct7(
   // Most recent sweep first: a route must survive to the last closed candle.
   for (let sweepPos = sweeps.length - 1; sweepPos >= 0; sweepPos -= 1) {
     const sweep = sweeps[sweepPos]!;
+    if (sweepWasInvalidated(sweep, bars)) continue;
     const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
     const choch = chochs.find(
       (event) => event.index > sweep.index && event.direction === direction,
@@ -234,17 +243,6 @@ export function analyzeIct7(
     if (!target) continue;
 
     const invalidationPrice = sweep.wickPrice;
-    // A close beyond the sweep wick (back through the swept extreme) kills the route:
-    // above the wick after a high sweep, below it after a low sweep.
-    let invalidated = false;
-    for (let index = sweep.index + 1; index < bars.length; index += 1) {
-      const close = bars[index]!.close;
-      if (sweep.side === 'high' ? close > invalidationPrice : close < invalidationPrice) {
-        invalidated = true;
-        break;
-      }
-    }
-    if (invalidated) continue;
 
     // FVG created by the move that produced the CHoCH (confirmed at or before
     // the CHoCH candle, in the route direction), then the first later candle
@@ -306,6 +304,7 @@ export function explainIct7NoRoute(
 
   // Explain the newest sweep first, matching the “most recent route” rule.
   const sweep = sweeps[sweeps.length - 1]!;
+  if (sweepWasInvalidated(sweep, bars)) return 'Cancelled';
   const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
   const choch = breaks.find((event) => event.index > sweep.index && event.direction === direction);
   if (!choch) {
@@ -340,6 +339,7 @@ export function findIct7PendingSweep(
   const sweeps = findSweeps(bars, swings).filter((sweep) => lastIndex - sweep.index <= maxAge);
   for (let i = sweeps.length - 1; i >= 0; i -= 1) {
     const sweep = sweeps[i]!;
+    if (sweepWasInvalidated(sweep, bars)) continue;
     const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
     if (breaks.some((event) => event.index > sweep.index && event.direction === direction)) continue;
     const swingKind = sweep.side === 'high' ? 'low' : 'high';

@@ -42,7 +42,9 @@ function render(body: HTMLElement, state: Ict7ChecklistState): void {
     `<div class="step"><b>${result(!!route || !!state.pendingSweep, 'Sweep')}</b><span>${route ? timePrice(state.bars, route.sweepIndex, route.sweepWickPrice) : state.pendingSweep ? timePrice(state.bars, state.pendingSweep.sweepIndex, state.pendingSweep.sweepPrice) : '❌'}</span></div>`,
     `<div class="step"><b>${result(!!route, 'CHoCH')}</b><span>${route ? timePrice(state.bars, route.chochIndex, route.chochPrice) : '❌'}</span></div>`,
     `<div class="step"><b>${result(!!route && route.fvgReturnIndex !== undefined, 'Return')}</b><span>${route?.fvgReturnIndex !== undefined ? timePrice(state.bars, route.fvgReturnIndex, route.fvg ? (route.fvg.low + route.fvg.high) / 2 : undefined) : '❌'}</span></div>`,
-    `<div class="waiting"><b>Waiting for:</b> ${state.waitingFor}</div>`,
+    state.waitingFor === 'Cancelled'
+      ? '<div class="waiting"><b>Cancelled</b></div>'
+      : `<div class="waiting"><b>Waiting for:</b> ${state.waitingFor}</div>`,
     route ? `<div class="levels"><span>Target</span><b>${route.targetPrice}</b><span>Cancel close</span><b>${route.invalidationPrice}</b></div>` : '',
   ].join('');
   body.innerHTML = `<style>
@@ -69,7 +71,7 @@ export function registerIct7LearnPanel(): () => void {
   registerIcon(ICT7_LEARN_ICON_ID, ICT7_LEARN_ICON);
   return registerSidePanel({
     id: ICT7_LEARN_PANEL_ID, title: 'ICT 7', icon: ICT7_LEARN_ICON_ID, order: 20,
-    showInSidebar: false, width: 340, minWidth: 300, maxWidth: 460, resizable: true, placement: 'column',
+    showInSidebar: false, width: 340, minWidth: 300, maxWidth: 460, resizable: true, placement: 'leading',
     mount(ctx: WidgetContext, body: HTMLElement): SidePanelHandle {
       const panel = { ctx, body, state: emptyState };
       panels.add(panel); render(body, panel.state);

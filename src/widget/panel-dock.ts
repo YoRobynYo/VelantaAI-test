@@ -105,6 +105,10 @@ export class PanelDock {
                 ...(desc.header ? { header: desc.header } : {}),
                 ...(this.deps.i18n ? { i18n: this.deps.i18n } : {}),
             });
+            if (desc.placement === 'leading') {
+                panel.el.dataset.placement = 'leading';
+                panel.el.style.order = '-1';
+            }
             const entry: Entry = {
                 id: desc.id,
                 title: desc.title,
