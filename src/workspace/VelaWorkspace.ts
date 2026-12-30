@@ -54,7 +54,7 @@ import { PriceScaleDrawer } from '../widget/price-scale-drawer';
 import { DrawingPill } from '../widget/drawing-pill';
 import { priceStyleIds } from '../renderers/native/core/chartConfig';
 import { resolveIndicators, type IndicatorManifest, type ResolvedIndicator } from '../widget/indicators';
-import { DrawingToolbar } from '../renderers/native/drawings/DrawingToolbar';
+import { DrawingToolbar, type DrawingToolbarAction } from '../renderers/native/drawings/DrawingToolbar';
 import { applyAttributionMarkTheme, createAttributionMark, createCustomMark, relabelAttributionMark } from '../renderers/native/chrome/AttributionMark';
 import { rendererDefaults } from '../core/renderer-defaults';
 import { buildToolbar, getDrawingType, type DrawingTypeKey, type SerializedDrawing, type SnapMode, type ToolbarDefinition } from '../core/drawings';
@@ -119,6 +119,8 @@ export interface VelaWorkspaceOptions extends Omit<VelaOptions, 'height'>, VelaS
      *  cell (per-cell in-chart bars stay hidden either way; a `drawings` object still
      *  configures tools/persistence per cell). Default true. */
     drawingToolbar?: boolean;
+    /** Host actions to place above Cursor in the shared toolbar. */
+    drawingToolbarTopActions?: readonly DrawingToolbarAction[];
     /** Sync links between cells: per kind, `true` = all cells, or a `{cellId: group}`
      *  record (only same-group cells follow each other). `crosshair` mirrors the
      *  pointer time as ghost crosshairs on the followers (also toggleable from the
@@ -836,6 +838,7 @@ export class VelaWorkspace {
                 setPanelActive: (id, open) => {
                     this.topbar.setPanelActive(id, open);
                     this.sidebar?.setPanelActive(id, open);
+                    this.drawToolbar?.setTopActionActive(id, open);
                 },
             },
             context: () => this.context(),
@@ -930,6 +933,7 @@ export class VelaWorkspace {
                           this.sync.set('drawings', on);
                           this.refocusActive();
                       },
+                      topActions: opts.drawingToolbarTopActions,
                   },
               )
             : null;
@@ -937,6 +941,9 @@ export class VelaWorkspace {
         this.drawToolbar?.setVisible(true);
         // Sync settings applied before the bar existed (boot/persisted) — reflect now.
         this.drawToolbar?.setDrawingsSyncMode(!!this.syncOpts.drawings);
+        for (const action of opts.drawingToolbarTopActions ?? []) {
+            this.drawToolbar?.setTopActionActive(action.id, this.dock.openId === action.id);
+        }
 
         this.bottombar =
             opts.bottombar !== false

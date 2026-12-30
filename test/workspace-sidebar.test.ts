@@ -111,6 +111,96 @@ describe('the sidebar option', () => {
         ws.destroy();
     });
 
+    it('places a toolbar-only panel action above Cursor and lets it open and close the right-side panel', () => {
+        disposers.push(registerSidePanel({
+            id: 'probe.ict7',
+            title: 'ICT 7 Learn',
+            icon: 'cube',
+            showInSidebar: false,
+            mount: (_ctx, body) => void (body.textContent = 'learn'),
+        }));
+        let togglePanel = (): void => {};
+        const { ws, root } = mountWorkspace({
+            sidebar: true,
+            drawingToolbarTopActions: [{
+                id: 'probe.ict7',
+                icon: '<svg></svg>',
+                label: 'ICT 7',
+                onClick: () => togglePanel(),
+            }],
+        });
+        togglePanel = () => ws.context().togglePanel('probe.ict7');
+
+        const toolbar = root.querySelector<HTMLElement>('.vela-dtb')!;
+        expect(toolbar.children[0]?.getAttribute('data-action-id')).toBe('probe.ict7');
+        expect(toolbar.children[0]?.getAttribute('aria-label')).toBe('ICT 7');
+        expect(toolbar.children[1]?.tagName).toBe('DIV'); // divider under the action
+        expect(toolbar.children[2]?.getAttribute('aria-label')).toBe('Cursor');
+        expect(root.querySelector('.vela-sidebar-btn[data-id="probe.ict7"]')).toBeNull();
+        expect(ws.context().panels.list().some((panel) => panel.id === 'probe.ict7')).toBe(true);
+
+        const action = toolbar.children[0] as HTMLButtonElement;
+        action.click();
+        expect(ws.context().panels.openId()).toBe('probe.ict7');
+        expect(action.dataset.active).toBe('1');
+        action.click();
+        expect(ws.context().panels.openId()).toBeNull();
+        expect(action.dataset.active).toBe('');
+        ws.destroy();
+    });
+
+    it('keeps toolbar-only panels in the mobile More drawer', () => {
+        disposers.push(registerSidePanel({
+            id: 'probe.ict7',
+            title: 'ICT 7 Learn',
+            icon: 'cube',
+            showInSidebar: false,
+            mount: () => {},
+        }));
+        const { ws, root } = mountWorkspace({ sidebar: true, layoutMode: 'mobile' });
+        root.querySelector<HTMLElement>('.vela-mb-more')!.click();
+        const rows = [...document.querySelectorAll('.vela-md-row .vela-md-row-label')].map((element) => element.textContent ?? '');
+        expect(rows).toContain('ICT 7 Learn');
+        ws.destroy();
+    });
+
+    it('uses the selected chart context when the shared toolbar action is used in a multi-chart layout', () => {
+        disposers.push(registerSidePanel({
+            id: 'probe.ict7',
+            title: 'ICT 7 Learn',
+            icon: 'cube',
+            showInSidebar: false,
+            mount: () => {},
+        }));
+        const selectedSymbols: string[] = [];
+        let ws!: VelaWorkspace;
+        const host = document.createElement('div');
+        document.body.append(host);
+        ws = new VelaWorkspace(host, {
+            layout: '2h',
+            layoutMode: 'desktop',
+            sidebar: true,
+            cells: { c1: { symbol: 'BTCUSDT' }, c2: { symbol: 'ETHUSDT' } },
+            drawingToolbarTopActions: [{
+                id: 'probe.ict7',
+                icon: '<svg></svg>',
+                label: 'ICT 7',
+                onClick: () => {
+                    selectedSymbols.push(ws.context().symbol);
+                    ws.context().togglePanel('probe.ict7');
+                },
+            }],
+        } as never);
+        const root = host.querySelector<HTMLElement>('.vela-workspace')!;
+        ws.setActiveCell('c2');
+        root.querySelector<HTMLButtonElement>('.vela-dtb [data-action-id="probe.ict7"]')!.click();
+
+        expect(selectedSymbols).toEqual(['ETHUSDT']);
+        expect(ws.context().panels.openId()).toBe('probe.ict7');
+        expect(root.querySelectorAll('.vela-dtb [data-action-id="probe.ict7"]')).toHaveLength(1);
+        ws.destroy();
+    });
+
     it('lists the sidebar actions, runs them, and redraws their pressed look and badges on request', () => {
         let on = false;
         let runs = 0;

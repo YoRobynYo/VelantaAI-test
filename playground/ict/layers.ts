@@ -31,19 +31,14 @@ import {
     ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
     evaluateIct7TimeframeCheck,
     explainIct7NoRoute,
+    findIct7PendingSweep,
     latestIct7StructureDirection,
     type Ict7Route,
     type Ict7TimeframeCheck,
     type Ict7TimeframeDirections,
 } from './ict7-analysis';
 import { analyzeIct8, type Ict8Setup } from './ict8-analysis';
-import {
-    getIct7LearnController,
-    onIct7LearnChanged,
-    setIct7LearnPanelState,
-    type Ict7LearnController,
-} from './ict7-learn-panel';
-import type { Ict7LearnStep } from './ict7-learn';
+import { setIct7ChecklistState } from './ict7-learn-panel';
 
 export const ICT_LAYER_TYPES = {
     base: 'playground.ict.base',
@@ -90,15 +85,13 @@ type LayerPayload =
     | {
         kind: 'ict7';
         route: Ict7Route | null;
-        learnCursorIndex?: number;
-        learnStep?: Ict7LearnStep | null;
-        learnPhase?: string;
         timeframeCheck?: Ict7TimeframeCheck | null;
         timeframeLabel?: string;
         timeframeDirections?: Ict7TimeframeDirections | null;
         timeframeCheckEnabled?: boolean;
         timeframeLoading?: boolean;
         noRouteMessage?: string | null;
+        pendingSweep?: ReturnType<typeof findIct7PendingSweep>;
     }
     | { kind: 'ict8'; setup: Ict8Setup | null };
 
@@ -209,40 +202,34 @@ function calculate(
             const timeframeEligible = ICT7_TIMEFRAME_CHECK_INTERVALS.has(interval);
             const showTimeframeCheck = timeframeCheckEnabled && timeframeEligible;
             const timeframeLabel = interval === 5 * 60_000 ? '5m' : '15m';
-            const learnMode = inputs.learnMode === true;
-            setIct7LearnPanelState({
-                active: learnMode,
-                bars,
-                maxSweepAgeCandles,
+            const route = analyzeIct7(bars, { maxSweepAgeCandles });
+            const directions = ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null };
+            const pendingSweep = route ? null : findIct7PendingSweep(bars, { maxSweepAgeCandles });
+            const check = showTimeframeCheck && route
+                ? evaluateIct7TimeframeCheck(route.direction, directions)
+                : null;
+            const waitingFor = timeframeCheckEnabled && timeframeEligible && ict7TimeframeLoading
+                ? 'Loading higher-timeframe data…'
+                : route ? (route.stage === 2 ? 'Return to the shaded FVG' : 'Next route outcome')
+                    : explainIct7NoRoute(bars, { maxSweepAgeCandles }) ?? 'No recent sweep';
+            setIct7ChecklistState({
+                symbol: ctx.symbol, timeframe: ctx.timeframe,
+                bars, route, pendingSweep, directions, waitingFor,
+                status: check?.agreement === 'disagree' || check?.agreement === 'insufficient-data' ? 'SIT OUT' : route ? 'READY' : 'WAIT',
             });
-            const controller = learnMode ? getIct7LearnController() : null;
-            const route = learnMode
-                ? controller?.route ?? null
-                : analyzeIct7(bars, { maxSweepAgeCandles });
             return {
                 kind: 'ict7',
                 route,
-                ...(learnMode ? {
-                    learnCursorIndex: controller?.state.cursorIndex ?? 0,
-                    learnStep: controller?.state.step ?? null,
-                    learnPhase: controller?.state.phase ?? 'ready',
-                } : {}),
+                pendingSweep,
                 ...(showTimeframeCheck ? {
-                    timeframeCheck: route
-                        ? evaluateIct7TimeframeCheck(
-                            route.direction,
-                            ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null },
-                        )
-                        : null,
+                    timeframeCheck: check,
                     timeframeLabel,
-                    timeframeDirections: ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null },
+                    timeframeDirections: directions,
                     timeframeCheckEnabled: true,
                     timeframeLoading: ict7TimeframeLoading,
                 } : {}),
                 ...(!route ? {
-                    noRouteMessage: learnMode
-                        ? 'No route available in this replay segment'
-                        : explainIct7NoRoute(bars, { maxSweepAgeCandles }),
+                    noRouteMessage: explainIct7NoRoute(bars, { maxSweepAgeCandles }),
                 } : {}),
             };
         }
@@ -882,112 +869,109 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.restore();
 }
 
-function drawIct7TimeframeBox(
-    ctx: CanvasRenderingContext2D,
-    args: RendererLayerArgs,
-    payload: Extract<LayerPayload, { kind: 'ict7' }>,
-): void {
-    if (!payload.timeframeCheckEnabled) return;
-    const directions = payload.timeframeDirections ?? { fourHour: null, oneHour: null, daily: null };
-    const directionText = (direction: 'bullish' | 'bearish' | null) =>
-        direction === null ? '—' : direction === 'bullish' ? 'UP' : 'DOWN';
-    const timeframeText = payload.timeframeLabel ?? '15m';
-    const filteredOut = payload.timeframeCheck?.agreement !== undefined
-        && payload.timeframeCheck.agreement !== 'agree';
-    const checkLines = [
-        `4h: ${directionText(directions.fourHour)} · 1h: ${directionText(directions.oneHour)} · ${timeframeText} route: ${payload.route ? directionText(payload.route.direction) : '—'}`,
-        `1d: ${directionText(directions.daily)} (info only)`,
-        ...(payload.timeframeLoading ? ['Loading higher-timeframe data…'] : []),
-        ...(!payload.route && payload.noRouteMessage ? [payload.noRouteMessage] : []),
-        ...(payload.timeframeCheck?.agreement === 'disagree' ? ['Sit out: timeframes disagree'] : []),
-        ...(payload.timeframeCheck?.agreement === 'insufficient-data' ? ['Sit out: not enough data'] : []),
-    ];
-
+function drawIct7Status(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
+    const disagree = payload.timeframeCheck?.agreement === 'disagree' || payload.timeframeCheck?.agreement === 'insufficient-data';
+    const status = payload.timeframeLoading ? 'WAIT' : disagree ? 'SIT OUT' : payload.route ? 'READY' : 'WAIT';
+    const color = disagree ? '#9298a3' : status === 'READY' ? '#30c88b' : '#f2c94c';
     ctx.save();
-    clipPlot(ctx, args);
-    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const plotWidth = args.coords.width;
-    const boxWidth = Math.min(
-        Math.max(...checkLines.map((line) => ctx.measureText(line).width)) + 16,
-        Math.max(80, plotWidth - 16),
-    );
-    const lineHeight = 15;
-    const boxHeight = checkLines.length * lineHeight + 10;
-    const boxX = Math.max(6, Math.min(10, plotWidth - boxWidth - 6));
-    // PaneBounds.top is relative to the plot canvas, whose first few rows sit
-    // beneath the chart's own symbol/timeframe header in this playground.
-    const boxY = args.bounds.top + 62;
-    ctx.fillStyle = 'rgba(10,15,25,0.9)';
-    ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
-    ctx.strokeStyle = filteredOut ? '#9298a3' : '#5b6575';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxWidth - 1, boxHeight - 1);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    checkLines.forEach((line, index) => {
-        ctx.fillStyle = line.startsWith('Sit out:') || line.startsWith('Sweep found') || line === 'Cancelled' || line === 'No target left' || line === 'No recent sweep'
-            ? '#f2c94c'
-            : line.startsWith('Loading') ? '#9cc8ff' : filteredOut ? '#c4c8cf' : '#e2e8f0';
-        ctx.fillText(line, boxX + 8, boxY + 5 + index * lineHeight);
-    });
+    ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const text = payload.timeframeLoading ? 'WAIT · Loading' : status;
+    const width = ctx.measureText(text).width + 12;
+    const x = Math.max(6, args.coords.width - width - 8);
+    const y = args.bounds.top + 10;
+    ctx.fillStyle = 'rgba(10,15,25,0.82)';
+    ctx.fillRect(x, y, width, 18);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + width / 2, y + 9);
     ctx.restore();
 }
 
 function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
     const route = payload.route;
     const { bars } = args;
-    drawIct7TimeframeBox(ctx, args, payload);
+    drawIct7Status(ctx, args, payload);
     if (bars.length === 0) return;
-    const learnCursorIndex = payload.learnCursorIndex;
-    const isLearn = learnCursorIndex !== undefined;
-    const visibleLastIndex = isLearn
-        ? Math.max(0, Math.min(bars.length - 1, learnCursorIndex))
-        : bars.length - 1;
+    const visibleLastIndex = bars.length - 1;
     const visibleLastBar = bars[visibleLastIndex];
     if (!visibleLastBar) return;
 
-    ctx.save();
-    clipPlot(ctx, args);
-    if (isLearn) {
-        // Learn mode: hide every candle after the replay cursor with the
-        // chart background colour so future candles cannot be seen early.
-        const cursorX = xAt(args, visibleLastIndex);
-        const geometry = candleGeometry(cursorX, args.coords.bodySpacing(), args.coords.dpr);
-        const maskLeft = Number.isFinite(cursorX) ? geometry.bodyX + geometry.bodyW + 1 : args.coords.width;
-        if (maskLeft < args.coords.width) {
-            ctx.fillStyle = args.theme.background;
-            ctx.fillRect(maskLeft, args.bounds.top, args.coords.width - maskLeft, args.bounds.height);
-        }
-        // Highlight the candle the lesson is currently explaining.
-        const stepIndex = payload.learnStep === 1 && route
-            ? route.sweepIndex
-            : payload.learnStep === 2 && route
-                ? route.chochIndex
-                : payload.learnStep === 3 && route?.fvgReturnIndex !== undefined
-                    ? route.fvgReturnIndex
-                    : payload.learnStep ? visibleLastIndex : null;
-        if (stepIndex !== null && stepIndex <= visibleLastIndex) {
-            const stepBar = bars[stepIndex];
-            const stepX = xAt(args, stepIndex);
-            if (stepBar && Number.isFinite(stepX)) {
-                const topY = priceY(args, stepBar.high);
-                const bottomY = priceY(args, stepBar.low);
-                if (Number.isFinite(topY) && Number.isFinite(bottomY)) {
-                    ctx.save();
-                    ctx.strokeStyle = '#f2c94c';
-                    ctx.lineWidth = 2;
-                    ctx.strokeRect(
-                        stepX - geometry.bodyW / 2 - 4,
-                        Math.min(topY, bottomY) - 5,
-                        geometry.bodyW + 8,
-                        Math.abs(bottomY - topY) + 10,
-                    );
-                    ctx.restore();
-                }
-            }
+    if (!route && payload.pendingSweep) {
+        const pending = payload.pendingSweep;
+        const sweepX = xAt(args, pending.sweepIndex);
+        const swingX = xAt(args, pending.swingIndex);
+        const swingY = priceY(args, pending.swingPrice);
+        const closeY = priceY(args, pending.closeLevel);
+        const endX = args.coords.width - 1;
+        if ([sweepX, swingX, swingY, closeY].every(Number.isFinite)) {
+            ctx.save();
+            clipPlot(ctx, args);
+            // The swept old high/low is shown only from its pivot to the sweep candle.
+            ctx.strokeStyle = 'rgba(190,198,210,0.72)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(swingX, swingY);
+            ctx.lineTo(sweepX, swingY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(190,198,210,0.85)';
+            ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW', swingX + 4, swingY - 3);
+            // Orange stop/cancel level begins at the sweep wick.
+            ctx.strokeStyle = '#f2ad4e';
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            const stopY = priceY(args, pending.sweepPrice);
+            ctx.moveTo(sweepX, stopY);
+            ctx.lineTo(endX, stopY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            ctx.fillStyle = '#f2ad4e';
+            ctx.fillText('STOP', endX - 5, stopY - 4);
+            // Waiting MSS/CHoCH threshold, consistently blue.
+            ctx.strokeStyle = '#4f8cff';
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(sweepX, closeY);
+            ctx.lineTo(endX, closeY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#78aaff';
+            ctx.fillText('TURN', endX - 5, closeY - 4);
+            const step = (x: number, y: number, number: string, word: string, reached: boolean, color: string) => {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(x, y, 16, 0, Math.PI * 2);
+                ctx.lineWidth = reached ? 2 : 1.5;
+                ctx.strokeStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.35)';
+                ctx.setLineDash(reached ? [] : [3, 3]);
+                if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.9)'; ctx.fill(); }
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = '700 13px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.38)';
+                ctx.fillText(number, x, y);
+                ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+                ctx.textBaseline = 'top';
+                ctx.fillStyle = reached ? color : 'rgba(190,198,210,0.38)';
+                ctx.fillText(word, x, y + 19);
+                ctx.restore();
+            };
+            const sweepY = priceY(args, pending.sweepPrice) + (pending.direction === 'bearish' ? -22 : 22);
+            step(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
+            step(endX - 62, closeY, '2', 'TURN', false, '#4f8cff');
+            step(endX - 26, closeY + 38, '3', 'RETURN', false, '#30c88b');
+            ctx.restore();
         }
     }
-    ctx.restore();
 
     if (!route) return;
     const bullish = route.direction === 'bullish';
@@ -1008,148 +992,132 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.save();
     clipPlot(ctx, args);
 
-    // Small "1" (sweep) and "2" (CHoCH) markers so the steps can be checked.
-    // These are the only marks over past candles.
-    const stepMarker = (index: number, price: number, text: string, above: boolean) => {
-        const x = xAt(args, index);
-        const y = priceY(args, price);
-        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    // Large numbered steps; completed markers sit at their candles, while
+    // unreached steps remain faint outlined guides at the right edge.
+    const stepMarker = (x: number, y: number, number: string, word: string, reached: boolean, markerColor: string) => {
+        if (![x, y].every(Number.isFinite)) return;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y + (above ? -12 : 12), 8, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(10,15,25,0.92)';
-        ctx.fill();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5;
+        ctx.arc(x, y, 16, 0, Math.PI * 2);
+        ctx.lineWidth = reached ? 2 : 1.5;
+        ctx.strokeStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.35)';
+        ctx.setLineDash(reached ? [] : [3, 3]);
+        if (reached) { ctx.fillStyle = 'rgba(10,15,25,0.9)'; ctx.fill(); }
         ctx.stroke();
-        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = color;
-        ctx.fillText(text, x, y + (above ? -12 : 12));
+        ctx.setLineDash([]);
+        ctx.font = '700 13px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = reached ? '#f2c94c' : 'rgba(190,198,210,0.38)';
+        ctx.fillText(number, x, y);
+        ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = reached ? markerColor : 'rgba(190,198,210,0.38)';
+        ctx.fillText(word, x, y + 19);
         ctx.restore();
     };
-    stepMarker(route.sweepIndex, route.sweepWickPrice, '1', route.sweepSide === 'high');
-    stepMarker(route.chochIndex, route.chochPrice, '2', route.direction === 'bullish');
+    const sweepX = xAt(args, route.sweepIndex);
+    const sweepY = priceY(args, route.sweepWickPrice) + (route.sweepSide === 'high' ? -22 : 22);
+    const chochX = xAt(args, route.chochIndex);
+    const chochY = priceY(args, route.chochPrice) + (bullish ? -22 : 22);
+    stepMarker(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
+    stepMarker(chochX, chochY, '2', 'TURN', true, '#4f8cff');
+    if (route.fvgReturnIndex !== undefined) {
+        const returnBar = bars[route.fvgReturnIndex];
+        const returnX = xAt(args, route.fvgReturnIndex);
+        const returnY = returnBar ? priceY(args, (returnBar.high + returnBar.low) / 2) : Number.NaN;
+        stepMarker(returnX, returnY, '3', 'RETURN', true, '#30c88b');
+    } else {
+        const fvgMid = route.fvg ? (route.fvg.high + route.fvg.low) / 2 : route.chochPrice;
+        stepMarker(endX - 26, priceY(args, fvgMid), '3', 'RETURN', false, '#30c88b');
+    }
 
-    // FVG that step 3 is waiting for: shade its price band ahead of the
-    // last candle while the route is still at stage 2.
-    if (route.stage === 2 && route.fvg) {
+    // Dashed reference from the old confirmed swing to the sweep candle.
+    const swingX = xAt(args, route.swingIndex);
+    const swingY = priceY(args, route.swingPrice);
+    if ([swingX, sweepX, swingY].every(Number.isFinite)) {
+        ctx.strokeStyle = 'rgba(190,198,210,0.72)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(swingX, swingY);
+        ctx.lineTo(sweepX, swingY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+        ctx.fillStyle = 'rgba(190,198,210,0.85)';
+        ctx.fillText(route.sweepSide === 'high' ? 'OLD HIGH' : 'OLD LOW', swingX + 4, swingY - 3);
+    }
+
+    // Blue MSS/CHoCH line extends right from the candle that broke structure.
+    ctx.strokeStyle = '#4f8cff';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(chochX, priceY(args, route.chochPrice));
+    ctx.lineTo(endX, priceY(args, route.chochPrice));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#78aaff';
+    ctx.fillText('TURN', endX - 5, priceY(args, route.chochPrice) - 4);
+
+    // Shade the FVG from the candle that formed it through the waiting area.
+    if (route.fvg) {
         const fvgHighY = priceY(args, route.fvg.high);
         const fvgLowY = priceY(args, route.fvg.low);
-        if (Number.isFinite(fvgHighY) && Number.isFinite(fvgLowY) && endX > lastX) {
+        const fvgStartX = xAt(args, route.fvg.startIndex);
+        if ([fvgHighY, fvgLowY, fvgStartX].every(Number.isFinite) && endX > fvgStartX) {
             const top = Math.min(fvgHighY, fvgLowY);
             const height = Math.max(1, Math.abs(fvgLowY - fvgHighY));
             ctx.save();
-            ctx.fillStyle = bullish ? 'rgba(48,200,139,0.16)' : 'rgba(243,111,120,0.16)';
-            ctx.fillRect(lastX, top, endX - lastX, height);
-            ctx.strokeStyle = color;
-            ctx.globalAlpha = 0.9;
-            ctx.lineWidth = 1;
+            ctx.fillStyle = route.stage === 2 ? 'rgba(146,103,196,0.32)' : 'rgba(146,103,196,0.12)';
+            ctx.fillRect(fvgStartX, top, endX - fvgStartX, height);
+            ctx.strokeStyle = '#a786d8';
+            ctx.globalAlpha = 0.95;
+            ctx.lineWidth = 1.25;
             ctx.beginPath();
-            ctx.moveTo(lastX, top + 0.5);
-            ctx.lineTo(endX, top + 0.5);
-            ctx.moveTo(lastX, top + height - 0.5);
-            ctx.lineTo(endX, top + height - 0.5);
+            ctx.moveTo(fvgStartX, top + 0.5); ctx.lineTo(endX, top + 0.5);
+            ctx.moveTo(fvgStartX, top + height - 0.5); ctx.lineTo(endX, top + height - 0.5);
             ctx.stroke();
+            ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+            ctx.fillStyle = route.stage === 2 ? '#c6a6f2' : 'rgba(190,198,210,0.75)';
+            ctx.fillText(route.stage === 2 ? 'FVG - waiting here' : 'FVG', fvgStartX + 4, top - 3);
             ctx.restore();
         }
     }
 
-    // Target and invalidation are flat horizontal lines at their prices,
-    // starting at the last candle. Nothing sloped is drawn to invalidation.
+    // Flat, dashed STOP and TARGET levels. STOP begins at the sweep; TARGET
+    // starts at the latest candle. These remain at their analyzed prices.
     ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(lastX, targetY);
-    ctx.lineTo(endX, targetY);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(lastX, invalidationY);
-    ctx.lineTo(endX, invalidationY);
-    ctx.stroke();
-    ctx.restore();
-
-    // The one sloped dashed route: last candle to the target level, with an
-    // arrowhead and the direction word. Nothing is drawn over past candles.
-    const routeEndX = Math.min(endX, Math.max(lastX + 24, endX - 28));
-    ctx.save();
-    ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    ctx.moveTo(lastX, lastY);
-    ctx.lineTo(routeEndX, targetY);
-    ctx.stroke();
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#f2ad4e';
+    ctx.beginPath(); ctx.moveTo(sweepX, invalidationY); ctx.lineTo(endX, invalidationY); ctx.stroke();
+    ctx.strokeStyle = '#43c7a0';
+    ctx.beginPath(); ctx.moveTo(lastX, targetY); ctx.lineTo(endX, targetY); ctx.stroke();
     ctx.setLineDash([]);
-    if (routeEndX > lastX + 8) {
-        const angle = Math.atan2(targetY - lastY, routeEndX - lastX);
-        const wing = 10;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(routeEndX, targetY);
-        ctx.lineTo(routeEndX - wing * Math.cos(angle - Math.PI / 6), targetY - wing * Math.sin(angle - Math.PI / 6));
-        ctx.lineTo(routeEndX - wing * Math.cos(angle + Math.PI / 6), targetY - wing * Math.sin(angle + Math.PI / 6));
-        ctx.closePath();
-        ctx.fill();
-        ctx.font = '700 12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
-        const word = bullish ? 'UP' : 'DOWN';
-        const midX = (lastX + routeEndX) / 2;
-        const midY = (lastY + targetY) / 2;
-        ctx.strokeText(word, midX, midY - 6);
-        ctx.fillStyle = color;
-        ctx.fillText(word, midX, midY - 6);
-    }
     ctx.restore();
 
     // Target / invalidation labels just above their flat lines.
-    const marker = (y: number, text: string) => {
+    const marker = (y: number, text: string, labelColor: string) => {
         ctx.save();
-        ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '600 11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(10,15,25,0.9)';
         ctx.strokeText(text, endX - 6, y - 4);
-        ctx.fillStyle = color;
+        ctx.fillStyle = labelColor;
         ctx.fillText(text, endX - 6, y - 4);
         ctx.restore();
     };
-    marker(targetY, `Target ${route.targetPrice}`);
-    marker(invalidationY, `Invalidation ${route.invalidationPrice}`);
+    marker(targetY, 'TARGET', '#43c7a0');
+    marker(invalidationY, 'STOP / cancel', '#f2ad4e');
 
-    // Stage + disclaimer near the last candle, clamped inside the chart.
-    const labelY = Math.max(
-        args.bounds.top + 34,
-        Math.min(Math.min(targetY, invalidationY, lastY) - 14, args.bounds.top + args.bounds.height - 20),
-    );
-    ctx.save();
-    ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(10,15,25,0.9)';
-    const stageText = `Possible route — ${route.stage} of 3`;
-    const stageWidth = ctx.measureText(stageText).width;
-    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const disclaimer = 'Test scenario, not a prediction';
-    const labelWidth = Math.max(stageWidth, ctx.measureText(disclaimer).width);
-    const titleX = Math.max(6, Math.min(lastX + 6, endX - 6 - labelWidth));
-    ctx.font = '12px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.strokeText(stageText, titleX, labelY);
-    ctx.fillStyle = color;
-    ctx.fillText(stageText, titleX, labelY);
-    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = 'rgba(220,228,240,0.85)';
-    ctx.strokeText(disclaimer, titleX, labelY - 16);
-    ctx.fillText(disclaimer, titleX, labelY - 16);
-    ctx.restore();
+    // Keep chart wording intentionally short; route details remain in the ICT 7 sidebar.
 
     ctx.restore();
 }
@@ -1432,7 +1400,6 @@ class IctLayer implements RendererLayerInstance {
 class IctIndicator implements NativeIndicator {
     private ctx: NativeIndicatorContext | null = null;
     private inputs: Record<string, InputValue> = {};
-    private unsubscribeLearn: (() => void) | null = null;
     private ict7TimeframeDirections: Ict7TimeframeDirections | null = null;
     private ict7TimeframeFetchAt = 0;
     private ict7TimeframeFetch: Promise<void> | null = null;
@@ -1443,11 +1410,6 @@ class IctIndicator implements NativeIndicator {
     start(ctx: NativeIndicatorContext, inputs: Record<string, InputValue>): void {
         this.ctx = ctx;
         this.inputs = inputs;
-        if (this.type === ICT_LAYER_TYPES.ict7 && !this.unsubscribeLearn) {
-            this.unsubscribeLearn = onIct7LearnChanged(() => {
-                if (this.inputs.learnMode === true) this.recompute();
-            });
-        }
         ctx.emit({});
         this.recompute();
         void this.refreshIct7Timeframes(true);
@@ -1473,8 +1435,6 @@ class IctIndicator implements NativeIndicator {
     }
 
     stop(): void {
-        this.unsubscribeLearn?.();
-        this.unsubscribeLearn = null;
         this.ict7TimeframeDirections = null;
         this.ict7TimeframeFetch = null;
         this.ict7TimeframeLoading = false;

@@ -24,7 +24,7 @@ import { registerPlaygroundDrawings } from './custom-drawings';
 import { defineDrawing } from '../src/plugin';
 import { registerIctLayers } from './ict/layers';
 import { registerIctMenu } from './ict/menu';
-import { registerIct7LearnPanel } from './ict/ict7-learn-panel';
+import { ICT7_LEARN_ICON, ICT7_LEARN_PANEL_ID, registerIct7LearnPanel } from './ict/ict7-learn-panel';
 import { registerTradeTicket } from './trade-ticket';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
@@ -50,7 +50,8 @@ registerIctMenu();
 registerIct7LearnPanel();
 registerTradeTicket();
 
-const ws = new VelaWorkspace('#chart', {
+let ws!: VelaWorkspace;
+ws = new VelaWorkspace('#chart', {
     layout: '1', // opens as one chart; the layout picker (after ICT Layers) adds 2–8 screens
     symbol: 'BTCUSDT', // bare = first declared provider (binance); 'coinbase:BTC-USD' pins a venue
     timeframe: '60',
@@ -58,6 +59,12 @@ const ws = new VelaWorkspace('#chart', {
     theme: 'dark',
     currentPriceLine: false, // The paper plan paints a short, fixed stub; keep the axis price tag.
     sidebar: true,
+    drawingToolbarTopActions: [{
+        id: ICT7_LEARN_PANEL_ID,
+        icon: ICT7_LEARN_ICON,
+        label: 'ICT 7',
+        onClick: () => ws.context().togglePanel(ICT7_LEARN_PANEL_ID),
+    }],
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
     storage,

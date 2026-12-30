@@ -3,6 +3,7 @@ import {
   analyzeIct7,
   evaluateIct7TimeframeCheck,
   explainIct7NoRoute,
+  findIct7PendingSweep,
   type Ict7Bar,
 } from '../playground/ict/ict7-analysis';
 import { findConfirmedSwings } from '../playground/ict/ict1-analysis';
@@ -204,6 +205,9 @@ describe('ICT7 possible routes analysis', () => {
 
   it('explains that a sweep is waiting for a CHoCH and includes its close level', () => {
     expect(explainIct7NoRoute(bearishRoute().slice(0, 37))).toMatch(/^Sweep found, waiting for CHoCH: close below \d/);
+    expect(findIct7PendingSweep(bearishRoute().slice(0, 37))).toMatchObject({
+      direction: 'bearish', sweepIndex: 34, sweepPrice: 127, closeLevel: 106,
+    });
   });
 
   it('explains an invalidated route as cancelled and a spent target as no target left', () => {

@@ -349,6 +349,8 @@ export interface SidePanelDescriptor {
     icon: string;
     /** Sort key among the panel buttons (ascending; default 100 — after the built-ins). */
     order?: number;
+    /** Hide this panel's toggle from the desktop right sidebar while keeping the panel itself available. */
+    showInSidebar?: boolean;
     /** Declared width in px (default 280). */
     width?: number;
     /** Let the user drag the panel's inner edge (default false — a fixed column). */
@@ -382,6 +384,7 @@ export interface SidePanelButton {
     id: string;
     title: string;
     icon: string;
+    showInSidebar?: boolean;
 }
 
 const registry = new Map<string, WidgetActionDescriptor>();

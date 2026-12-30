@@ -116,6 +116,15 @@ export interface Ict7AnalysisOptions {
 
 export const ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES = 30;
 
+export interface Ict7PendingSweep {
+  direction: Ict7Direction;
+  sweepIndex: number;
+  sweepPrice: number;
+  swingIndex: number;
+  swingPrice: number;
+  closeLevel: number;
+}
+
 interface SweepCandidate {
   index: number;
   side: Ict7SweepSide;
@@ -315,4 +324,36 @@ export function explainIct7NoRoute(
   }
 
   return 'No target left';
+}
+
+/** Return the latest valid sweep that is still waiting for its opposite internal CHoCH. */
+export function findIct7PendingSweep(
+  bars: readonly Ict7Bar[],
+  options: Ict7AnalysisOptions = {},
+): Ict7PendingSweep | null {
+  const swings = options.swings ?? findConfirmedSwings(bars);
+  const breaks = (options.chochEvents ?? analyzeStructure(bars).breaks).filter(
+    (event) => event.label === 'CHoCH' && event.kind === 'internal',
+  );
+  const maxAge = Math.max(0, Math.floor(options.maxSweepAgeCandles ?? ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES));
+  const lastIndex = bars.length - 1;
+  const sweeps = findSweeps(bars, swings).filter((sweep) => lastIndex - sweep.index <= maxAge);
+  for (let i = sweeps.length - 1; i >= 0; i -= 1) {
+    const sweep = sweeps[i]!;
+    const direction: Ict7Direction = sweep.side === 'high' ? 'bearish' : 'bullish';
+    if (breaks.some((event) => event.index > sweep.index && event.direction === direction)) continue;
+    const swingKind = sweep.side === 'high' ? 'low' : 'high';
+    const precedingSwing = swings.filter((point) => point.index < sweep.index && point.kind === swingKind)
+      .sort((a, b) => b.index - a.index)[0];
+    if (!precedingSwing) continue;
+    return {
+      direction,
+      sweepIndex: sweep.index,
+      sweepPrice: sweep.wickPrice,
+      swingIndex: sweep.swing.index,
+      swingPrice: sweep.swing.price,
+      closeLevel: precedingSwing.price,
+    };
+  }
+  return null;
 }

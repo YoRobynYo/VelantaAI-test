@@ -137,7 +137,7 @@ export class Sidebar implements PanelChrome {
     }
 
     setPanelButtons(buttons: readonly SidePanelButton[], onClick: (id: string) => void): void {
-        this.panels = [...buttons];
+        this.panels = buttons.filter((button) => button.showInSidebar !== false);
         this.onPanel = onClick;
         this.render();
     }

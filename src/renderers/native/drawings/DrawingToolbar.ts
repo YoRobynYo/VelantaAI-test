@@ -60,9 +60,18 @@ export interface DrawingToolbarOptions {
      *  linked — edits and removals follow (a multi-chart host's concern — a
      *  single-chart bar omits the callback and never shows it). */
     onDrawingsSync?: (on: boolean) => void;
+    /** Optional host actions rendered above the cursor control, in declaration order. */
+    topActions?: readonly DrawingToolbarAction[];
     /** The chart's (or the workspace's) translator, read each time the bar renders text.
      *  Absent: English. */
     i18n?: () => Translator;
+}
+
+export interface DrawingToolbarAction {
+    id: string;
+    icon: string;
+    label: string;
+    onClick: () => void;
 }
 
 /**
@@ -115,6 +124,8 @@ export class DrawingToolbar {
     private readonly tipText = new WeakMap<HTMLElement, string>(); // per-anchor tooltip text (magnet's changes with mode)
     /** Chrome-tooltip disposers — flushed whenever the cells are recreated (rebuild/destroy). */
     private tipDisposers: Array<() => void> = [];
+    private readonly topActionBtns = new Map<string, HTMLButtonElement>();
+    private readonly topActionActive = new Map<string, boolean>();
 
     /** Explicit border override from options; `null` follows the live theme's border. */
     private readonly borderOverride: string | null;
@@ -123,6 +134,7 @@ export class DrawingToolbar {
     private readonly onCollapse: (collapsed: boolean) => void;
     private readonly onDrawingsSync: ((on: boolean) => void) | null;
     private readonly i18n: (() => Translator) | null;
+    private readonly topActions: readonly DrawingToolbarAction[];
 
     constructor(
         private readonly host: HTMLElement,
@@ -141,6 +153,7 @@ export class DrawingToolbar {
         this.onCollapse = options.onCollapse ?? (() => {});
         this.onDrawingsSync = options.onDrawingsSync ?? null;
         this.i18n = options.i18n ?? null;
+        this.topActions = options.topActions ?? [];
         ensureStyles();
         this.root = document.createElement('div');
         this.root.className = 'vela-dtb';
@@ -225,6 +238,12 @@ export class DrawingToolbar {
         this.root.style.display = visible ? 'flex' : 'none';
     }
 
+    setTopActionActive(id: string, active: boolean): void {
+        this.topActionActive.set(id, active);
+        const button = this.topActionBtns.get(id);
+        if (button) button.dataset.active = active ? '1' : '';
+    }
+
     setActiveTool(type: DrawingTypeKey | null): void {
         this.active = type;
         if (type) {
@@ -257,6 +276,15 @@ export class DrawingToolbar {
         this.root.replaceChildren();
         this.groupCells.clear();
         this.groupIcons.clear();
+        this.topActionBtns.clear();
+        for (const action of this.topActions) {
+            const button = this.makeButton(action.icon, action.label, action.onClick);
+            button.dataset.actionId = action.id;
+            button.dataset.active = this.topActionActive.get(action.id) ? '1' : '';
+            this.topActionBtns.set(action.id, button);
+            this.root.appendChild(button);
+        }
+        if (this.topActions.length > 0) this.root.appendChild(this.divider());
         this.cursorBtn = this.makeButton(CURSOR_ICON, this.t(TEXT.cursor), () => this.onCursorClick());
         this.root.appendChild(this.cursorBtn);
         if (this.def.groups.length > 0) this.root.appendChild(this.divider());

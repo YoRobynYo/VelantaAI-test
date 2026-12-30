@@ -159,7 +159,12 @@ export class PanelDock {
     /** The docked panels in dock order — what a non-topbar chrome (the mobile
      *  three-dots drawer) lists so every panel stays reachable there too. */
     list(): ReadonlyArray<SidePanelButton> {
-        return this.entries.map((e) => ({ id: e.id, title: textOf(this.deps.i18n, e.title), icon: e.icon }));
+        return this.entries.map((e) => ({
+            id: e.id,
+            title: textOf(this.deps.i18n, e.title),
+            icon: e.icon,
+            ...(e.desc?.showInSidebar === false ? { showInSidebar: false } : {}),
+        }));
     }
 
     /** The dock as plugins read it ({@link WidgetContext.panels}). */
