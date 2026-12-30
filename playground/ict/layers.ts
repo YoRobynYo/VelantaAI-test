@@ -229,7 +229,7 @@ function calculate(
             const waitingFor = timeframeEligible && ict7TimeframeLoading
                 ? 'Loading higher-timeframe data…'
                 : readiness.status === 'CANCELLED' ? 'Cancelled'
-                    : directionDisagrees ? 'Sit out: timeframes disagree'
+                    : directionDisagrees ? 'Awaiting signal: timeframes disagree'
                         : route ? (route.stage === 2 ? 'Return to the shaded FVG'
                             : readiness.status === 'READY' ? 'Ready: step 3 complete · 4h/1h agree · R:R ≥ 2×'
                                 : `Waiting: reward/risk below 2×${readiness.rewardRiskRatio === null ? '' : ` (now ${readiness.rewardRiskRatio.toFixed(1)}×)`}`)
@@ -900,7 +900,7 @@ function drawIct7Status(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, 
         : status === 'SIT OUT' || status === 'CANCELLED' ? '#f36f78' : '#f2c94c';
     ctx.save();
     ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    const text = payload.timeframeLoading ? 'WAIT · Loading' : status;
+    const text = payload.timeframeLoading ? 'WAIT · Loading' : status === 'SIT OUT' ? 'AWAITING SIGNAL' : status;
     const width = ctx.measureText(text).width + 12;
     const x = Math.max(6, args.coords.width - width - 8);
     const y = args.bounds.top + 10;
@@ -1346,6 +1346,7 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.setLineDash([]);
 
     // Shade the FVG from the candle that formed it through the waiting area.
+    let fvgTwoToOnePrice: number | null = null;
     if (route.fvg) {
         const fvgHighY = priceY(args, route.fvg.high);
         const fvgLowY = priceY(args, route.fvg.low);
@@ -1363,6 +1364,27 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.moveTo(fvgStartX, top + 0.5); ctx.lineTo(endX, top + 0.5);
             ctx.moveTo(fvgStartX, top + height - 0.5); ctx.lineTo(endX, top + height - 0.5);
             ctx.stroke();
+            const fvgMidY = priceY(args, (route.fvg.high + route.fvg.low) / 2);
+            ctx.globalAlpha = 0.82;
+            ctx.strokeStyle = '#dfcff5';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 4]);
+            ctx.beginPath(); ctx.moveTo(fvgStartX, fvgMidY); ctx.lineTo(endX, fvgMidY); ctx.stroke();
+            const bracketOrderIsValid = bullish
+                ? route.invalidationPrice < route.targetPrice
+                : route.invalidationPrice > route.targetPrice;
+            const twoToOneEntry = (route.targetPrice + 2 * route.invalidationPrice) / 3;
+            const gapLow = Math.min(route.fvg.low, route.fvg.high);
+            const gapHigh = Math.max(route.fvg.low, route.fvg.high);
+            if (bracketOrderIsValid && Number.isFinite(twoToOneEntry) && twoToOneEntry >= gapLow && twoToOneEntry <= gapHigh) {
+                fvgTwoToOnePrice = twoToOneEntry;
+                ctx.globalAlpha = 0.96;
+                ctx.strokeStyle = '#f2c94c';
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([5, 3]);
+                const twoToOneY = priceY(args, twoToOneEntry);
+                ctx.beginPath(); ctx.moveTo(fvgStartX, twoToOneY); ctx.lineTo(endX, twoToOneY); ctx.stroke();
+            }
             ctx.restore();
         }
     }
@@ -1400,6 +1422,31 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         const fvgStartX = xAt(args, route.fvg.startIndex);
         if (Number.isFinite(fvgTop) && Number.isFinite(fvgStartX)) {
             labelLayout.place(route.stage === 2 ? 'FVG - waiting here' : 'FVG', fvgStartX + 4, fvgTop, '#c6a6f2');
+        }
+    }
+    if (fvgTwoToOnePrice !== null) {
+        labelLayout.place('2:1 from here', endX - 5, priceY(args, fvgTwoToOnePrice), '#f2c94c');
+    }
+    if (route.fvg && route.fvgReturnIndex !== undefined) {
+        const dipBar = bars[route.fvgReturnIndex];
+        const dipX = xAt(args, route.fvgReturnIndex);
+        if (dipBar && Number.isFinite(dipX)) {
+            const dipY = priceY(args, (dipBar.high + dipBar.low) / 2);
+            const beforeX = route.fvgReturnIndex > 0 ? xAt(args, route.fvgReturnIndex - 1) : Number.NaN;
+            const afterX = route.fvgReturnIndex + 1 < bars.length ? xAt(args, route.fvgReturnIndex + 1) : Number.NaN;
+            const spacings = [Math.abs(dipX - beforeX), Math.abs(afterX - dipX)].filter((value) => Number.isFinite(value) && value > 0);
+            const spacing = spacings.length > 0 ? Math.min(...spacings) : 10;
+            const offset = Math.max(1, Math.min(6, spacing * 0.4));
+            const arrowX = dipX + offset <= endX - 2 ? dipX + offset : dipX - offset;
+            drawIct7HintArrow(
+                ctx,
+                arrowX,
+                dipY + (bullish ? 10 : -10),
+                arrowX,
+                dipY + (bullish ? -10 : 10),
+                bullish ? '#30c88b' : '#f36f78',
+            );
+            labelLayout.place('DIPPED IN', dipX, dipY, bullish ? '#30c88b' : '#f36f78');
         }
     }
 
