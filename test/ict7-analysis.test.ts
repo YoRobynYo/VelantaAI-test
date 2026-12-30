@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeIct7,
+  calculateIct7RewardRiskRatio,
+  evaluateIct7Readiness,
   evaluateIct7TimeframeCheck,
   explainIct7NoRoute,
+  explainIct7TimeframeDisagreement,
   findIct7PendingSweep,
   type Ict7Bar,
 } from '../playground/ict/ict7-analysis';
@@ -222,6 +225,18 @@ describe('ICT7 possible routes analysis', () => {
     expect(check.agreement).toBe('disagree');
   });
 
+  it('explains SIT OUT with the setup direction and both disagreeing timeframe directions', () => {
+    expect(explainIct7TimeframeDisagreement('bullish', {
+      fourHour: 'bearish', oneHour: 'bearish', daily: null,
+    })).toBe('SIT OUT: setup is UP but 4h and 1h are DOWN');
+    expect(explainIct7TimeframeDisagreement('bearish', {
+      fourHour: 'bearish', oneHour: 'bullish', daily: null,
+    })).toBe('SIT OUT: setup is DOWN; 4h is DOWN and 1h is UP');
+    expect(explainIct7TimeframeDisagreement('bullish', {
+      fourHour: null, oneHour: 'bearish', daily: null,
+    })).toBeNull();
+  });
+
   it('reports insufficient data when either 4h or 1h has no confirmed BOS/CHoCH direction', () => {
     const check = evaluateIct7TimeframeCheck('bearish', {
       fourHour: null,
@@ -230,6 +245,50 @@ describe('ICT7 possible routes analysis', () => {
     });
 
     expect(check.agreement).toBe('insufficient-data');
+  });
+
+  it('lights green only for a completed route when 4h and 1h agree and reward is at least 2x risk', () => {
+    const bearishBars = [
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 118, high: 121, low: 116, close: 118 },
+    ];
+    const bullishBars = [
+      ...bullishRoute(),
+      { time: 46 * 60_000, open: 84, high: 85, low: 82, close: 84 },
+    ];
+    const bearish = analyzeIct7(bearishBars)!;
+    const bullish = analyzeIct7(bullishBars)!;
+    const bearishDirections = { fourHour: 'bearish' as const, oneHour: 'bearish' as const, daily: 'bullish' as const };
+    const bullishDirections = { fourHour: 'bullish' as const, oneHour: 'bullish' as const, daily: 'bearish' as const };
+
+    expect(bearish.stage).toBe(3);
+    expect(calculateIct7RewardRiskRatio(bearish, 118)).toBeGreaterThanOrEqual(2);
+    expect(evaluateIct7Readiness({ route: bearish, pendingSweep: null, directions: bearishDirections, referencePrice: 118 }).status).toBe('READY');
+    expect(evaluateIct7Readiness({ route: bullish, pendingSweep: null, directions: bullishDirections, referencePrice: 84 }).status).toBe('READY');
+
+    // Same bearish route but a hypothetical close at 110 leaves less than 2R.
+    expect(calculateIct7RewardRiskRatio(bearish, 110)).toBeLessThan(2);
+    expect(evaluateIct7Readiness({ route: bearish, pendingSweep: null, directions: bearishDirections, referencePrice: 110 }).status).toBe('WAIT');
+    expect(evaluateIct7Readiness({ route: { ...bearish, stage: 2 }, pendingSweep: null, directions: bearishDirections, referencePrice: 118 }).status).toBe('WAIT');
+  });
+
+  it('shows sit out on 4h/1h disagreement and amber wait until higher-timeframe data is available', () => {
+    const route = analyzeIct7([
+      ...bearishRoute(),
+      { time: 46 * 60_000, open: 118, high: 121, low: 116, close: 118 },
+    ])!;
+    expect(evaluateIct7Readiness({
+      route, pendingSweep: null, referencePrice: 118,
+      directions: { fourHour: 'bearish', oneHour: 'bullish', daily: null },
+    }).status).toBe('SIT OUT');
+    expect(evaluateIct7Readiness({
+      route, pendingSweep: null, referencePrice: 118,
+      directions: { fourHour: 'bearish', oneHour: null, daily: null },
+    }).status).toBe('WAIT');
+    expect(evaluateIct7Readiness({
+      route: null, pendingSweep: null, referencePrice: null, cancelled: true,
+      directions: { fourHour: null, oneHour: null, daily: null },
+    }).status).toBe('CANCELLED');
   });
 
   it('explains when there is no recent sweep', () => {
@@ -241,7 +300,7 @@ describe('ICT7 possible routes analysis', () => {
   it('explains that a sweep is waiting for a CHoCH and includes its close level', () => {
     expect(explainIct7NoRoute(bearishRoute().slice(0, 37))).toMatch(/^Sweep found, waiting for CHoCH: close below \d/);
     expect(findIct7PendingSweep(bearishRoute().slice(0, 37))).toMatchObject({
-      direction: 'bearish', sweepIndex: 34, sweepPrice: 127, closeLevel: 106,
+      direction: 'bearish', sweepIndex: 34, sweepPrice: 127, closeLevel: 106, closeLevelIndex: 31,
     });
   });
 

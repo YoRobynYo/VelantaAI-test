@@ -29,11 +29,14 @@ import { analyzeFairValueGaps, type FairValueGap, type FvgBar } from './ict6-ana
 import {
     analyzeIct7,
     ICT7_DEFAULT_MAX_SWEEP_AGE_CANDLES,
+    evaluateIct7Readiness,
     evaluateIct7TimeframeCheck,
     explainIct7NoRoute,
     findIct7PendingSweep,
     latestIct7StructureDirection,
+    type Ict7Direction,
     type Ict7Route,
+    type Ict7SignalStatus,
     type Ict7TimeframeCheck,
     type Ict7TimeframeDirections,
 } from './ict7-analysis';
@@ -92,6 +95,8 @@ type LayerPayload =
         timeframeLoading?: boolean;
         noRouteMessage?: string | null;
         pendingSweep?: ReturnType<typeof findIct7PendingSweep>;
+        status: Ict7SignalStatus;
+        rewardRiskRatio: number | null;
     }
     | { kind: 'ict8'; setup: Ict8Setup | null };
 
@@ -205,32 +210,47 @@ function calculate(
             const route = analyzeIct7(bars, { maxSweepAgeCandles });
             const directions = ict7TimeframeDirections ?? { fourHour: null, oneHour: null, daily: null };
             const pendingSweep = route ? null : findIct7PendingSweep(bars, { maxSweepAgeCandles });
+            const noRouteMessage = route ? null : explainIct7NoRoute(bars, { maxSweepAgeCandles });
             const check = showTimeframeCheck && route
                 ? evaluateIct7TimeframeCheck(route.direction, directions)
                 : null;
-            const waitingFor = timeframeCheckEnabled && timeframeEligible && ict7TimeframeLoading
+            const readiness = evaluateIct7Readiness({
+                route,
+                pendingSweep,
+                directions,
+                referencePrice: bars[bars.length - 1]?.close ?? null,
+                cancelled: noRouteMessage === 'Cancelled',
+                loading: timeframeEligible && ict7TimeframeLoading,
+            });
+            const directionDisagrees = readiness.status === 'SIT OUT';
+            const waitingFor = timeframeEligible && ict7TimeframeLoading
                 ? 'Loading higher-timeframe data…'
-                : route ? (route.stage === 2 ? 'Return to the shaded FVG' : 'Next route outcome')
-                    : explainIct7NoRoute(bars, { maxSweepAgeCandles }) ?? 'No recent sweep';
+                : readiness.status === 'CANCELLED' ? 'Cancelled'
+                    : directionDisagrees ? 'Sit out: timeframes disagree'
+                        : route ? (route.stage === 2 ? 'Return to the shaded FVG'
+                            : readiness.status === 'READY' ? 'Ready: step 3 complete · 4h/1h agree · R:R ≥ 2×'
+                                : `Waiting: reward/risk below 2×${readiness.rewardRiskRatio === null ? '' : ` (now ${readiness.rewardRiskRatio.toFixed(1)}×)`}`)
+                            : noRouteMessage ?? 'No recent sweep';
             setIct7ChecklistState({
                 symbol: ctx.symbol, timeframe: ctx.timeframe,
                 bars, route, pendingSweep, directions, waitingFor,
-                status: check?.agreement === 'disagree' || check?.agreement === 'insufficient-data' ? 'SIT OUT' : route ? 'READY' : 'WAIT',
+                status: readiness.status,
+                rewardRiskRatio: readiness.rewardRiskRatio,
             });
             return {
                 kind: 'ict7',
                 route,
                 pendingSweep,
+                status: readiness.status,
+                rewardRiskRatio: readiness.rewardRiskRatio,
+                timeframeLoading: timeframeEligible && ict7TimeframeLoading,
+                timeframeDirections: directions,
                 ...(showTimeframeCheck ? {
                     timeframeCheck: check,
                     timeframeLabel,
-                    timeframeDirections: directions,
                     timeframeCheckEnabled: true,
-                    timeframeLoading: ict7TimeframeLoading,
                 } : {}),
-                ...(!route ? {
-                    noRouteMessage: explainIct7NoRoute(bars, { maxSweepAgeCandles }),
-                } : {}),
+                ...(!route ? { noRouteMessage } : {}),
             };
         }
         case ICT_LAYER_TYPES.ict8:
@@ -870,9 +890,9 @@ function drawIct6(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
 }
 
 function drawIct7Status(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
-    const disagree = payload.timeframeCheck?.agreement === 'disagree' || payload.timeframeCheck?.agreement === 'insufficient-data';
-    const status = payload.timeframeLoading ? 'WAIT' : disagree ? 'SIT OUT' : payload.route ? 'READY' : 'WAIT';
-    const color = disagree ? '#9298a3' : status === 'READY' ? '#30c88b' : '#f2c94c';
+    const status = payload.timeframeLoading ? 'WAIT' : payload.status;
+    const color = status === 'READY' ? '#30c88b'
+        : status === 'SIT OUT' || status === 'CANCELLED' ? '#f36f78' : '#f2c94c';
     ctx.save();
     ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
     const text = payload.timeframeLoading ? 'WAIT · Loading' : status;
@@ -888,10 +908,162 @@ function drawIct7Status(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, 
     ctx.restore();
 }
 
+function drawIct7SetupLabel(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, direction: Ict7Direction): void {
+    const bullish = direction === 'bullish';
+    const text = bullish ? 'BUY SETUP ▲' : 'SELL SETUP ▼';
+    const color = bullish ? '#30c88b' : '#f36f78';
+    ctx.save();
+    ctx.font = '800 17px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const width = ctx.measureText(text).width + 20;
+    const height = 30;
+    const x = 8;
+    const y = Math.max(args.bounds.top + 3, Math.min(args.bounds.top + 31, args.bounds.top + args.bounds.height - height - 2));
+    ctx.fillStyle = 'rgba(10,15,25,0.9)';
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 10, y + height / 2);
+    ctx.restore();
+}
+
+interface Ict7LabelLayout {
+    reserveRect(rect: LabelRect): void;
+    place(text: string, anchorX: number, anchorY: number, color: string): void;
+}
+
+function createIct7LabelLayout(ctx: CanvasRenderingContext2D, args: RendererLayerArgs): Ict7LabelLayout {
+    const bounds = {
+        left: 2,
+        right: args.coords.width - 2,
+        top: args.bounds.top + 2,
+        bottom: args.bounds.top + args.bounds.height - 2,
+    };
+    const occupied: LabelRect[] = [
+        { left: 0, top: args.bounds.top, width: Math.min(210, args.coords.width), height: 64 },
+        { left: Math.max(0, args.coords.width - 100), top: args.bounds.top, width: 100, height: 32 },
+    ];
+    return {
+        reserveRect(rect) { occupied.push(rect); },
+        place(text, anchorX, anchorY, color) {
+            ctx.save();
+            ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+            const width = Math.ceil(ctx.measureText(text).width) + 10;
+            const height = 17;
+            let placed: LabelRect | undefined;
+            for (let lane = 0; lane < 9 && !placed; lane += 1) {
+                const verticalOffsets = lane === 0
+                    ? [-height - 4, 4]
+                    : [-(height + 4) * (lane + 1), 4 + (height + 4) * lane];
+                for (const dx of [8, -width - 8, -width / 2]) {
+                    for (const dy of verticalOffsets) {
+                        const candidate: LabelRect = {
+                            left: Math.max(bounds.left, Math.min(anchorX + dx, bounds.right - width)),
+                            top: Math.max(bounds.top, Math.min(anchorY + dy, bounds.bottom - height)),
+                            width,
+                            height,
+                        };
+                        if (!occupied.some((other) => overlaps(candidate, other))) {
+                            placed = candidate;
+                            break;
+                        }
+                    }
+                    if (placed) break;
+                }
+            }
+            if (placed) {
+                occupied.push(placed);
+                drawBadge(ctx, text, placed.left, placed.top + height / 2, color, bounds, height, 5);
+            }
+            ctx.restore();
+        },
+    };
+}
+
+function reserveIct7StepMarker(layout: Ict7LabelLayout, ctx: CanvasRenderingContext2D, x: number, y: number, word: string): void {
+    layout.reserveRect({ left: x - 17, top: y - 17, width: 34, height: 34 });
+    ctx.save();
+    ctx.font = '700 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    const width = ctx.measureText(word).width + 4;
+    layout.reserveRect({ left: x - width / 2, top: y + 17, width, height: 14 });
+    ctx.restore();
+}
+
+function drawIct7CandleOutline(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, index: number, color: string, bright = false): void {
+    const bar = args.bars[index];
+    const x = xAt(args, index);
+    if (!bar || !Number.isFinite(x)) return;
+    const before = index > 0 ? xAt(args, index - 1) : Number.NaN;
+    const after = index + 1 < args.bars.length ? xAt(args, index + 1) : Number.NaN;
+    const spacing = Number.isFinite(after) ? Math.abs(after - x)
+        : Number.isFinite(before) ? Math.abs(x - before) : 10;
+    const width = Math.max(8, Math.min(20, spacing * 0.78));
+    const highY = priceY(args, bar.high);
+    const lowY = priceY(args, bar.low);
+    if (![highY, lowY].every(Number.isFinite)) return;
+    const top = Math.min(highY, lowY) - 3;
+    const height = Math.max(8, Math.abs(lowY - highY) + 6);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = bright ? 2.25 : 1.5;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = bright ? 8 : 2;
+    ctx.strokeRect(x - width / 2 + 0.5, top + 0.5, width - 1, height - 1);
+    ctx.restore();
+}
+
+function drawIct7SweepHighlight(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, index: number): void {
+    const bar = args.bars[index];
+    const x = xAt(args, index);
+    if (!bar || !Number.isFinite(x)) return;
+    const before = index > 0 ? xAt(args, index - 1) : Number.NaN;
+    const after = index + 1 < args.bars.length ? xAt(args, index + 1) : Number.NaN;
+    const spacing = Number.isFinite(after) ? Math.abs(after - x)
+        : Number.isFinite(before) ? Math.abs(x - before) : 10;
+    const width = Math.max(7, Math.min(18, spacing * 0.72));
+    const highY = priceY(args, bar.high);
+    const lowY = priceY(args, bar.low);
+    if (![highY, lowY].every(Number.isFinite)) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,220,80,0.18)';
+    ctx.fillRect(x - width / 2, Math.min(highY, lowY) - 3, width, Math.max(5, Math.abs(lowY - highY) + 6));
+    ctx.strokeStyle = '#ffe16a';
+    ctx.shadowColor = '#ffe16a';
+    ctx.shadowBlur = 7;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - width / 2 + 0.5, Math.min(highY, lowY) - 2.5, Math.max(1, width - 1), Math.max(4, Math.abs(lowY - highY) + 5));
+    ctx.restore();
+}
+
+function drawIct7HintArrow(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, color: string): void {
+    if (![x1, y1, x2, y2].every(Number.isFinite) || Math.hypot(x2 - x1, y2 - y1) < 4) return;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const head = 6;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+}
+
 function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payload: Extract<LayerPayload, { kind: 'ict7' }>): void {
     const route = payload.route;
     const { bars } = args;
     drawIct7Status(ctx, args, payload);
+    const setupDirection = route?.direction ?? payload.pendingSweep?.direction ?? null;
+    if (setupDirection) drawIct7SetupLabel(ctx, args, setupDirection);
     if (bars.length === 0) return;
     const visibleLastIndex = bars.length - 1;
     const visibleLastBar = bars[visibleLastIndex];
@@ -901,12 +1073,18 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         const pending = payload.pendingSweep;
         const sweepX = xAt(args, pending.sweepIndex);
         const swingX = xAt(args, pending.swingIndex);
+        const turnX = xAt(args, pending.closeLevelIndex);
         const swingY = priceY(args, pending.swingPrice);
         const closeY = priceY(args, pending.closeLevel);
         const endX = args.coords.width - 1;
-        if ([sweepX, swingX, swingY, closeY].every(Number.isFinite)) {
+        if ([sweepX, swingX, turnX, swingY, closeY].every(Number.isFinite)) {
             ctx.save();
             clipPlot(ctx, args);
+            const labelLayout = createIct7LabelLayout(ctx, args);
+            drawIct7SweepHighlight(ctx, args, pending.sweepIndex);
+            drawIct7CandleOutline(ctx, args, pending.swingIndex, 'rgba(210,218,230,0.9)');
+            drawIct7CandleOutline(ctx, args, pending.closeLevelIndex, '#78aaff');
+            drawIct7CandleOutline(ctx, args, pending.sweepIndex, '#ffe16a', true);
             // The swept old high/low is shown only from its pivot to the sweep candle.
             ctx.strokeStyle = 'rgba(190,198,210,0.72)';
             ctx.lineWidth = 1;
@@ -916,18 +1094,6 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.lineTo(sweepX, swingY);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(190,198,210,0.85)';
-            ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.textAlign = 'left';
-            const oldLevelLabel = pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW';
-            if (pending.direction === 'bearish') {
-                // Keep OLD HIGH below its level; the SWEEP word sits above the swept wick.
-                ctx.textBaseline = 'top';
-                ctx.fillText(oldLevelLabel, swingX + 4, swingY + 8);
-            } else {
-                ctx.textBaseline = 'bottom';
-                ctx.fillText(oldLevelLabel, swingX + 4, swingY - 3);
-            }
             // Orange stop/cancel level begins at the sweep wick.
             ctx.strokeStyle = '#f2ad4e';
             ctx.setLineDash([6, 4]);
@@ -937,21 +1103,25 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.lineTo(endX, stopY);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.textAlign = 'right';
-            ctx.textBaseline = 'bottom';
-            ctx.fillStyle = '#f2ad4e';
-            ctx.fillText('STOP', endX - 5, stopY - 4);
-            // Waiting MSS/CHoCH threshold, consistently blue.
+            // Waiting MSS/CHoCH threshold starts at the confirmed swing that
+            // supplies its close level, consistently blue.
             ctx.strokeStyle = '#4f8cff';
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
-            ctx.moveTo(sweepX, closeY);
+            ctx.moveTo(turnX, closeY);
             ctx.lineTo(endX, closeY);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.textAlign = 'right';
-            ctx.fillStyle = '#78aaff';
-            ctx.fillText('TURN', endX - 5, closeY - 4);
+            const lastX = xAt(args, visibleLastIndex);
+            const lastY = priceY(args, visibleLastBar.close);
+            drawIct7HintArrow(
+                ctx,
+                lastX,
+                lastY,
+                Math.min(endX - 10, lastX + 42),
+                closeY + (pending.direction === 'bearish' ? 12 : -12),
+                'rgba(120,170,255,0.55)',
+            );
             const step = (x: number, y: number, number: string, word: string, reached: boolean, color: string) => {
                 ctx.save();
                 ctx.beginPath();
@@ -973,9 +1143,19 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
                 ctx.restore();
             };
             const sweepY = priceY(args, pending.sweepPrice) + (pending.direction === 'bearish' ? -22 : 22);
+            const turnMarkerX = endX - 62;
+            const returnMarkerX = endX - 26;
+            const returnMarkerY = closeY + 38;
             step(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
-            step(endX - 62, closeY, '2', 'TURN', false, '#4f8cff');
-            step(endX - 26, closeY + 38, '3', 'RETURN', false, '#30c88b');
+            step(turnMarkerX, closeY, '2', 'TURN', false, '#4f8cff');
+            step(returnMarkerX, returnMarkerY, '3', 'RETURN', false, '#30c88b');
+            reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
+            reserveIct7StepMarker(labelLayout, ctx, turnMarkerX, closeY, 'TURN');
+            reserveIct7StepMarker(labelLayout, ctx, returnMarkerX, returnMarkerY, 'RETURN');
+            labelLayout.place(pending.direction === 'bearish' ? 'OLD HIGH' : 'OLD LOW', swingX, swingY, 'rgba(210,218,230,0.95)');
+            labelLayout.place('LIQUIDITY CANDLE (sweep)', sweepX, priceY(args, pending.sweepPrice), '#ffe16a');
+            labelLayout.place('STOP', endX - 5, stopY, '#f2ad4e');
+            labelLayout.place('TURN LEVEL', endX - 5, closeY, '#78aaff');
             ctx.restore();
         }
     }
@@ -998,6 +1178,22 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
 
     ctx.save();
     clipPlot(ctx, args);
+    const labelLayout = createIct7LabelLayout(ctx, args);
+
+    drawIct7SweepHighlight(ctx, args, route.sweepIndex);
+    if (payload.status === 'READY') {
+        const futureWidth = Math.max(0, endX - lastX);
+        ctx.fillStyle = 'rgba(243,111,120,0.16)';
+        ctx.fillRect(lastX, Math.min(lastY, invalidationY), futureWidth, Math.abs(lastY - invalidationY));
+        ctx.fillStyle = 'rgba(48,200,139,0.16)';
+        ctx.fillRect(lastX, Math.min(lastY, targetY), futureWidth, Math.abs(lastY - targetY));
+    }
+    if (route.stage === 2 && route.fvg) {
+        const fvgMid = (route.fvg.high + route.fvg.low) / 2;
+        drawIct7HintArrow(ctx, lastX, lastY, Math.min(endX - 10, lastX + 42), priceY(args, fvgMid), 'rgba(167,134,216,0.58)');
+    } else if (route.stage === 3) {
+        drawIct7HintArrow(ctx, lastX, lastY, Math.min(endX - 10, lastX + 42), targetY, 'rgba(120,170,255,0.48)');
+    }
 
     // Large numbered steps; completed markers sit at their candles, while
     // unreached steps remain faint outlined guides at the right edge.
@@ -1028,14 +1224,20 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     const chochY = priceY(args, route.chochPrice) + (bullish ? -22 : 22);
     stepMarker(sweepX, sweepY, '1', 'SWEEP', true, '#f2c94c');
     stepMarker(chochX, chochY, '2', 'TURN', true, '#4f8cff');
+    reserveIct7StepMarker(labelLayout, ctx, sweepX, sweepY, 'SWEEP');
+    reserveIct7StepMarker(labelLayout, ctx, chochX, chochY, 'TURN');
     if (route.fvgReturnIndex !== undefined) {
         const returnBar = bars[route.fvgReturnIndex];
         const returnX = xAt(args, route.fvgReturnIndex);
         const returnY = returnBar ? priceY(args, (returnBar.high + returnBar.low) / 2) : Number.NaN;
         stepMarker(returnX, returnY, '3', 'RETURN', true, '#30c88b');
+        reserveIct7StepMarker(labelLayout, ctx, returnX, returnY, 'RETURN');
     } else {
         const fvgMid = route.fvg ? (route.fvg.high + route.fvg.low) / 2 : route.chochPrice;
-        stepMarker(endX - 26, priceY(args, fvgMid), '3', 'RETURN', false, '#30c88b');
+        const returnX = endX - 26;
+        const returnY = priceY(args, fvgMid);
+        stepMarker(returnX, returnY, '3', 'RETURN', false, '#30c88b');
+        reserveIct7StepMarker(labelLayout, ctx, returnX, returnY, 'RETURN');
     }
 
     // Dashed reference from the old confirmed swing to the sweep candle.
@@ -1050,10 +1252,6 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
         ctx.lineTo(sweepX, swingY);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-        ctx.fillStyle = 'rgba(190,198,210,0.85)';
-        ctx.fillText(route.sweepSide === 'high' ? 'OLD HIGH' : 'OLD LOW', swingX + 4, swingY - 3);
     }
 
     // Blue MSS/CHoCH line extends right from the candle that broke structure.
@@ -1065,10 +1263,6 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.lineTo(endX, priceY(args, route.chochPrice));
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.font = '10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-    ctx.fillStyle = '#78aaff';
-    ctx.fillText('TURN', endX - 5, priceY(args, route.chochPrice) - 4);
 
     // Shade the FVG from the candle that formed it through the waiting area.
     if (route.fvg) {
@@ -1088,10 +1282,6 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
             ctx.moveTo(fvgStartX, top + 0.5); ctx.lineTo(endX, top + 0.5);
             ctx.moveTo(fvgStartX, top + height - 0.5); ctx.lineTo(endX, top + height - 0.5);
             ctx.stroke();
-            ctx.font = '600 10px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-            ctx.fillStyle = route.stage === 2 ? '#c6a6f2' : 'rgba(190,198,210,0.75)';
-            ctx.fillText(route.stage === 2 ? 'FVG - waiting here' : 'FVG', fvgStartX + 4, top - 3);
             ctx.restore();
         }
     }
@@ -1108,21 +1298,29 @@ function drawIct7(ctx: CanvasRenderingContext2D, args: RendererLayerArgs, payloa
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Target / invalidation labels just above their flat lines.
-    const marker = (y: number, text: string, labelColor: string) => {
-        ctx.save();
-        ctx.font = '600 11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'bottom';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(10,15,25,0.9)';
-        ctx.strokeText(text, endX - 6, y - 4);
-        ctx.fillStyle = labelColor;
-        ctx.fillText(text, endX - 6, y - 4);
-        ctx.restore();
-    };
-    marker(targetY, 'TARGET', '#43c7a0');
-    marker(invalidationY, 'STOP / cancel', '#f2ad4e');
+    // Outline the source candles after fills are drawn so the outlines remain
+    // visible, including all three candles that form the FVG.
+    drawIct7CandleOutline(ctx, args, route.swingIndex, 'rgba(210,218,230,0.95)');
+    drawIct7CandleOutline(ctx, args, route.chochIndex, '#78aaff');
+    drawIct7CandleOutline(ctx, args, route.sweepIndex, '#ffe16a', true);
+    if (route.fvg) {
+        for (const index of [route.fvg.startIndex, route.fvg.startIndex + 1, route.fvg.confirmedIndex]) {
+            drawIct7CandleOutline(ctx, args, index, '#c6a6f2');
+        }
+    }
+
+    labelLayout.place(route.sweepSide === 'high' ? 'OLD HIGH' : 'OLD LOW', swingX, swingY, 'rgba(210,218,230,0.95)');
+    labelLayout.place('LIQUIDITY CANDLE (sweep)', sweepX, priceY(args, route.sweepWickPrice), '#ffe16a');
+    labelLayout.place('TURN LEVEL', endX - 5, priceY(args, route.chochPrice), '#78aaff');
+    labelLayout.place('TARGET', endX - 5, targetY, '#43c7a0');
+    labelLayout.place('STOP / cancel', endX - 5, invalidationY, '#f2ad4e');
+    if (route.fvg) {
+        const fvgTop = Math.min(priceY(args, route.fvg.high), priceY(args, route.fvg.low));
+        const fvgStartX = xAt(args, route.fvg.startIndex);
+        if (Number.isFinite(fvgTop) && Number.isFinite(fvgStartX)) {
+            labelLayout.place(route.stage === 2 ? 'FVG - waiting here' : 'FVG', fvgStartX + 4, fvgTop, '#c6a6f2');
+        }
+    }
 
     // Keep chart wording intentionally short; route details remain in the ICT 7 sidebar.
 
@@ -1454,7 +1652,6 @@ class IctIndicator implements NativeIndicator {
         if (
             this.type !== ICT_LAYER_TYPES.ict7
             || !ctx
-            || this.inputs.timeframeCheck === false
             || !ICT7_TIMEFRAME_CHECK_INTERVALS.has(intervalFor(ctx.timeframe))
             || !ctx.fetchSeries
         ) return Promise.resolve();

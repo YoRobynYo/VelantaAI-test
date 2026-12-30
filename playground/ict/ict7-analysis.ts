@@ -57,6 +57,22 @@ export function evaluateIct7TimeframeCheck(
   return { route, ...directions, agreement };
 }
 
+/** Explain a known disagreement in terms of the setup and both higher timeframes. */
+export function explainIct7TimeframeDisagreement(
+  route: Ict7Direction,
+  directions: Ict7TimeframeDirections,
+): string | null {
+  const { fourHour, oneHour } = directions;
+  if (fourHour === null || oneHour === null) return null;
+  const setup = route === 'bullish' ? 'UP' : 'DOWN';
+  const fourHourText = fourHour === 'bullish' ? 'UP' : 'DOWN';
+  const oneHourText = oneHour === 'bullish' ? 'UP' : 'DOWN';
+  if (fourHour === oneHour && fourHour !== route) {
+    return `SIT OUT: setup is ${setup} but 4h and 1h are ${fourHourText}`;
+  }
+  return `SIT OUT: setup is ${setup}; 4h is ${fourHourText} and 1h is ${oneHourText}`;
+}
+
 /** Compute latest BOS/CHoCH direction for 4h, 1h and daily closed-bar series. */
 export function analyzeIct7TimeframeCheck(
   route: Ict7Direction,
@@ -123,6 +139,61 @@ export interface Ict7PendingSweep {
   swingIndex: number;
   swingPrice: number;
   closeLevel: number;
+  /** Confirmed swing candle that supplies the pending CHoCH close level. */
+  closeLevelIndex: number;
+}
+
+export type Ict7SignalStatus = 'READY' | 'WAIT' | 'SIT OUT' | 'CANCELLED';
+
+export interface Ict7Readiness {
+  status: Ict7SignalStatus;
+  rewardRiskRatio: number | null;
+}
+
+/**
+ * Measure a route's remaining reward against risk from the latest closed close.
+ * This is a visual readiness check only; it does not create or place an order.
+ */
+export function calculateIct7RewardRiskRatio(route: Ict7Route, referencePrice: number): number | null {
+  if (!Number.isFinite(referencePrice)) return null;
+  const risk = Math.abs(referencePrice - route.invalidationPrice);
+  const reward = route.direction === 'bullish'
+    ? route.targetPrice - referencePrice
+    : referencePrice - route.targetPrice;
+  if (risk <= 0 || reward <= 0) return null;
+  return reward / risk;
+}
+
+/** Green is reserved for a completed return, aligned 4h/1h structure, and at least 2R. */
+export function evaluateIct7Readiness(input: {
+  route: Ict7Route | null;
+  pendingSweep: Ict7PendingSweep | null;
+  directions: Ict7TimeframeDirections;
+  referencePrice: number | null;
+  cancelled?: boolean;
+  loading?: boolean;
+}): Ict7Readiness {
+  const rewardRiskRatio = input.route && input.referencePrice !== null
+    ? calculateIct7RewardRiskRatio(input.route, input.referencePrice)
+    : null;
+  if (input.cancelled) return { status: 'CANCELLED', rewardRiskRatio };
+
+  const routeDirection = input.route?.direction ?? input.pendingSweep?.direction ?? null;
+  const { fourHour, oneHour } = input.directions;
+  if (routeDirection && fourHour && oneHour
+    && (fourHour !== oneHour || fourHour !== routeDirection)) {
+    return { status: 'SIT OUT', rewardRiskRatio };
+  }
+  if (input.loading) return { status: 'WAIT', rewardRiskRatio };
+
+  const timeframesAgree = routeDirection !== null
+    && fourHour === routeDirection
+    && oneHour === routeDirection;
+  const ready = input.route?.stage === 3
+    && timeframesAgree
+    && rewardRiskRatio !== null
+    && rewardRiskRatio >= 2;
+  return { status: ready ? 'READY' : 'WAIT', rewardRiskRatio };
 }
 
 interface SweepCandidate {
@@ -353,6 +424,7 @@ export function findIct7PendingSweep(
       swingIndex: sweep.swing.index,
       swingPrice: sweep.swing.price,
       closeLevel: precedingSwing.price,
+      closeLevelIndex: precedingSwing.index,
     };
   }
   return null;
