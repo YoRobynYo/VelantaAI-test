@@ -5,55 +5,90 @@ export const REPLAY_ACTION_ID = 'playground.replay';
 const REPLAY_ICON_ID = 'playground.replay.icon';
 
 const ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 5.2A5.5 5.5 0 1 1 2.5 8"/><path d="M1.5 2.8v3.5H5"/><path d="M8 4.7v3.6l2.3 1.4"/></svg>';
+const PIN_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 2 6 0-1 4 2 2v1H4V8l2-2-1-4Z"/><path d="m8 9 0 5"/></svg>';
+const CLOSE_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+const CALENDAR_ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="11" rx="1.5"/><path d="M5 2v3M11 2v3M2 6.5h12"/></svg>';
 
 const CSS = `
-.vela-replay-popover {
-    position: fixed;
-    z-index: 10000;
-    width: min(340px, calc(100vw - 24px));
-    box-sizing: border-box;
-    padding: 14px;
-    color: var(--vela-fg, #e8edf5);
-    background: var(--vela-surface-overlay, #171b24);
-    border: 1px solid var(--vela-border-soft, #353b47);
-    border-radius: var(--vela-radius-md, 9px);
-    box-shadow: 0 12px 36px rgb(0 0 0 / 42%);
-    font: 13px/1.45 var(--vela-font-family, system-ui, sans-serif);
+.vela-replay-hint {
+    position: fixed; z-index: 10001; left: 50%; bottom: 142px; transform: translateX(-50%);
+    max-width: calc(100vw - 28px); padding: 9px 14px; border: 1px solid var(--vela-border-soft, #3a404b);
+    border-radius: 9px; color: var(--vela-fg, #e8edf5); background: var(--vela-surface-overlay, #171b24);
+    box-shadow: 0 8px 26px rgb(0 0 0 / 36%); font: 13px/1.4 var(--vela-font-family, system-ui, sans-serif);
+    text-align: center; pointer-events: none;
 }
-.vela-replay-popover * { box-sizing: border-box; }
-.vela-replay-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.vela-replay-head strong { font-size: 14px; }
-.vela-replay-close, .vela-replay-popover button {
-    color: inherit; background: var(--vela-surface, #202530); border: 1px solid var(--vela-border-soft, #353b47);
-    border-radius: 6px; min-height: 32px; padding: 5px 9px; cursor: pointer; font: inherit;
+.vela-replay-bar {
+    position: fixed; z-index: 10000; left: 50%; bottom: 78px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 5px; max-width: calc(100vw - 24px); min-height: 54px;
+    padding: 6px 8px; color: var(--vela-fg, #e8edf5); background: var(--vela-surface-overlay, #171b24);
+    border: 1px solid var(--vela-border-soft, #353b47); border-radius: 12px; box-shadow: 0 10px 34px rgb(0 0 0 / 44%);
+    font: 13px/1.35 var(--vela-font-family, system-ui, sans-serif);
 }
-.vela-replay-close { width: 30px; min-height: 28px; padding: 0; font-size: 18px; }
-.vela-replay-popover button:hover:not(:disabled) { border-color: var(--vela-accent, #6aa9ff); }
-.vela-replay-popover button:disabled { opacity: .45; cursor: default; }
-.vela-replay-fields { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
-.vela-replay-fields label { display: grid; gap: 5px; color: var(--vela-fg-muted, #a7afbd); font-size: 11px; }
-.vela-replay-fields input, .vela-replay-fields select {
-    width: 100%; min-width: 0; height: 34px; padding: 5px 7px; color: var(--vela-fg, #e8edf5);
-    background: var(--vela-surface, #202530); border: 1px solid var(--vela-border-soft, #353b47);
-    border-radius: 5px; font: inherit; color-scheme: dark;
+.vela-replay-bar * { box-sizing: border-box; }
+.vela-replay-bar button, .vela-replay-bar select {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 36px;
+    padding: 0 9px; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 7px;
+    font: inherit; white-space: nowrap; cursor: pointer;
 }
-.vela-replay-start { width: 100%; margin-top: 10px; background: var(--vela-accent, #6aa9ff) !important; color: #10151d !important; font-weight: 650 !important; }
-.vela-replay-divider { height: 1px; margin: 12px 0; background: var(--vela-border-soft, #353b47); }
-.vela-replay-transport { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.vela-replay-status { min-height: 34px; margin: 10px 0 0; color: var(--vela-fg-muted, #a7afbd); font-size: 11px; }
-.vela-replay-status[data-kind="error"] { color: var(--vela-danger, #ff6a72); }
+.vela-replay-bar button:hover:not(:disabled), .vela-replay-bar select:hover { background: var(--vela-surface, #202530); border-color: var(--vela-border-soft, #353b47); }
+.vela-replay-bar button:disabled { opacity: .38; cursor: default; }
+.vela-replay-bar button svg { width: 16px; height: 16px; flex: none; }
+.vela-replay-bar .vela-replay-start { padding: 0 12px; color: #111722; background: #e8edf5; font-weight: 650; }
+.vela-replay-bar .vela-replay-start:hover:not(:disabled) { background: #fff; }
+.vela-replay-bar .vela-replay-primary { color: var(--vela-accent, #77aaff); }
+.vela-replay-bar select { appearance: auto; min-width: 66px; padding: 0 5px; background: var(--vela-surface, #202530); border-color: var(--vela-border-soft, #353b47); color-scheme: dark; }
+.vela-replay-separator { align-self: stretch; width: 1px; margin: 3px 2px; background: var(--vela-border-soft, #353b47); }
+.vela-replay-speed { min-width: 62px !important; }
+.vela-replay-timeframe { min-width: 66px !important; }
+.vela-replay-date-popover {
+    position: fixed; z-index: 10002; left: 50%; bottom: 140px; transform: translateX(90px); display: grid; gap: 8px;
+    width: 220px; padding: 12px; color: var(--vela-fg, #e8edf5); background: var(--vela-surface-overlay, #171b24);
+    border: 1px solid var(--vela-border-soft, #353b47); border-radius: 9px; box-shadow: 0 8px 28px rgb(0 0 0 / 42%);
+    font: 12px/1.4 var(--vela-font-family, system-ui, sans-serif);
+}
+.vela-replay-date-popover[hidden] { display: none !important; }
+.vela-replay-date-popover label { display: grid; gap: 5px; color: var(--vela-fg-muted, #a7afbd); }
+.vela-replay-date-popover input, .vela-replay-date-popover button {
+    height: 34px; padding: 5px 8px; color: var(--vela-fg, #e8edf5); background: var(--vela-surface, #202530);
+    border: 1px solid var(--vela-border-soft, #353b47); border-radius: 6px; font: inherit;
+}
+.vela-replay-date-popover button { cursor: pointer; }
+.vela-replay-bar [data-role="pin"][aria-pressed="true"] { color: var(--vela-accent, #77aaff); background: var(--vela-surface, #202530); }
+.vela-replay-bar[data-pinned="true"] { border-color: var(--vela-accent, #77aaff); }
+.vela-replay-status { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (max-width: 640px) {
+    .vela-replay-bar { bottom: 64px; gap: 1px; padding: 5px; }
+    .vela-replay-bar button { min-width: 30px; padding: 0 6px; }
+    .vela-replay-bar .vela-replay-start { font-size: 11px; }
+    .vela-replay-separator { margin: 3px 0; }
+    .vela-replay-timeframe { min-width: 57px !important; }
+    .vela-replay-speed { min-width: 54px !important; }
+    .vela-replay-hint { bottom: 125px; font-size: 12px; }
+}
 `;
 
-/** Convert a local date/time input to a replay start and the following local midnight. */
-export function parseReplayDateTime(value: string): { from: number; dayEnd: number } | null {
-    if (!value) return null;
-    const from = new Date(value);
+export interface ReplayDayBounds {
+    from: number;
+    dayEnd: number;
+}
+
+/** Convert a local calendar-date input to its local midnight and the following midnight. */
+export function parseReplayDate(value: string): ReplayDayBounds | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const from = new Date(`${value}T00:00:00`);
     if (!Number.isFinite(from.getTime())) return null;
-    const midnight = new Date(from);
-    midnight.setHours(0, 0, 0, 0);
-    const nextMidnight = new Date(midnight);
+    const nextMidnight = new Date(from);
     nextMidnight.setDate(nextMidnight.getDate() + 1);
     return { from: from.getTime(), dayEnd: nextMidnight.getTime() };
+}
+
+/** Get the local-day boundary for a bar selected directly on the chart. */
+export function replayDayBoundsAt(time: number): ReplayDayBounds {
+    const from = new Date(time);
+    from.setHours(0, 0, 0, 0);
+    const nextMidnight = new Date(from);
+    nextMidnight.setDate(nextMidnight.getDate() + 1);
+    return { from: time, dayEnd: nextMidnight.getTime() };
 }
 
 /** A replay day is complete when its next candle is outside the selected local calendar day. */
@@ -61,27 +96,24 @@ export function replayDayIsComplete(nextTime: number | null, dayEnd: number): bo
     return nextTime == null || nextTime >= dayEnd;
 }
 
-function localInputValue(time: number): string {
+function localDateValue(time: number): string {
     const date = new Date(time);
     const pad = (n: number) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function startOfLocalDay(time: number): number {
-    const date = new Date(time);
-    date.setHours(0, 0, 0, 0);
-    return date.getTime();
-}
-
-function timeframeOption(timeframe: string): string {
-    return timeframe === '60' || timeframe === '30' || timeframe === '15' ? timeframe : '30';
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function formatTime(time: number | null): string {
     return time == null ? '—' : new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-let closeOpenPopover: (() => void) | null = null;
+function timeframeOption(timeframe: string): string {
+    return timeframe === '60' || timeframe === '30' || timeframe === '15' ? timeframe : '30';
+}
+
+const FRAME_LABEL: Record<string, string> = { '60': '1h', '30': '30m', '15': '15m' };
+const SPEEDS: Record<string, number> = { '1×': 1000, '2×': 500, '5×': 200, '10×': 100 };
+
+let closeOpenReplay: (() => void) | null = null;
 
 /** Register Replay as a general chart toolbar feature, independent of ICT layers. */
 export function registerReplayAction(): () => void {
@@ -91,207 +123,294 @@ export function registerReplayAction(): () => void {
         target: 'topbar',
         label: 'Replay',
         icon: REPLAY_ICON_ID,
-        run: (ctx) => openReplayMenu(ctx),
+        run: (ctx) => openReplayBar(ctx),
     });
 }
 
-function openReplayMenu(ctx: WidgetContext): void {
-    if (closeOpenPopover) {
-        closeOpenPopover();
+function openReplayBar(ctx: WidgetContext): void {
+    if (closeOpenReplay) {
+        closeOpenReplay();
         return;
     }
 
     const chart = ctx.chart;
     const doc = ctx.host.ownerDocument;
-    const trigger = ctx.host.querySelector<HTMLElement>(`[data-action-id="${REPLAY_ACTION_ID}"]`);
-    const popover = doc.createElement('section');
-    popover.className = 'vela-replay-popover';
-    popover.setAttribute('role', 'dialog');
-    popover.setAttribute('aria-label', 'Chart replay');
-    popover.innerHTML = `
-        <div class="vela-replay-head"><strong>Replay</strong><button class="vela-replay-close" type="button" aria-label="Close Replay">×</button></div>
-        <div class="vela-replay-fields">
-            <label>Replay from<input data-role="replay-date" type="datetime-local" step="60"></label>
-            <label>Timeframe<select data-role="replay-timeframe"><option value="60">1 hour</option><option value="30">30 minutes</option><option value="15">15 minutes</option></select></label>
-        </div>
-        <button class="vela-replay-start" data-role="replay-start" type="button">Start this day</button>
-        <div class="vela-replay-divider"></div>
-        <div class="vela-replay-transport" role="group" aria-label="Replay controls">
-            <button data-action="back" type="button" title="Back one candle">Back</button>
-            <button data-action="next" type="button" title="Next candle">Next</button>
-            <button data-action="play" type="button">Play</button>
-            <button data-action="stop" type="button">Stop</button>
-        </div>
-        <p class="vela-replay-status" data-role="replay-status" role="status" aria-live="polite">Choose a date and start. Replay affects the selected chart only.</p>
+    const bar = doc.createElement('div');
+    bar.className = 'vela-replay-bar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', 'Bar replay controls');
+    bar.innerHTML = `
+        <button class="vela-replay-start" data-role="start-bar" type="button" title="Choose a candle to start replay">Start bar</button>
+        <span class="vela-replay-separator" aria-hidden="true"></span>
+        <button data-role="back" type="button" title="Back one candle" aria-label="Back one candle">◂|</button>
+        <button class="vela-replay-primary" data-role="play" type="button" title="Play replay" aria-label="Play replay">▶</button>
+        <button data-role="next" type="button" title="Next candle" aria-label="Next candle">|›</button>
+        <button data-role="pause" type="button" title="Pause replay" aria-label="Pause replay">Ⅱ</button>
+        <select class="vela-replay-speed" data-role="speed" aria-label="Replay speed"><option>1×</option><option>2×</option><option selected>5×</option><option>10×</option></select>
+        <span class="vela-replay-separator" aria-hidden="true"></span>
+        <select class="vela-replay-timeframe" data-role="timeframe" aria-label="Replay candle timeframe"><option value="60">1h</option><option value="30">30m</option><option value="15">15m</option></select>
+        <button data-role="date" type="button" title="Start replay on a selected date"><span aria-hidden="true">${CALENDAR_ICON}</span>Select date</button>
+        <button data-role="pin" type="button" title="Pin replay controls" aria-label="Pin replay controls" aria-pressed="false">${PIN_ICON}</button>
+        <button data-role="close" type="button" title="Stop replay and close" aria-label="Stop replay and close">${CLOSE_ICON}</button>
+        <span class="vela-replay-status" data-role="status" role="status" aria-live="polite"></span>
     `;
+    const hint = doc.createElement('div');
+    hint.className = 'vela-replay-hint';
+    hint.textContent = 'Bar replay: click a candle to start from it (Esc cancels)';
+    const datePopover = doc.createElement('div');
+    datePopover.className = 'vela-replay-date-popover';
+    datePopover.hidden = true;
+    datePopover.innerHTML = '<label>Replay day<input data-role="date-input" type="date"></label><button data-role="go-date" type="button">Start this day</button>';
     const style = doc.createElement('style');
     style.textContent = CSS;
-    ctx.host.append(style, popover);
+    ctx.host.append(style, bar, hint, datePopover);
 
-    const dateInput = popover.querySelector<HTMLInputElement>('[data-role="replay-date"]')!;
-    const timeframeSelect = popover.querySelector<HTMLSelectElement>('[data-role="replay-timeframe"]')!;
-    const status = popover.querySelector<HTMLElement>('[data-role="replay-status"]')!;
-    const backButton = popover.querySelector<HTMLButtonElement>('[data-action="back"]')!;
-    const nextButton = popover.querySelector<HTMLButtonElement>('[data-action="next"]')!;
-    const playButton = popover.querySelector<HTMLButtonElement>('[data-action="play"]')!;
-    const stopButton = popover.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
-    const bounds = chart.replay.bounds;
-    dateInput.value = localInputValue(startOfLocalDay(bounds?.last ?? Date.now()));
-    timeframeSelect.value = timeframeOption(ctx.timeframe);
-
-    const place = (): void => {
-        const rect = trigger?.getBoundingClientRect();
-        if (!rect) return;
-        const width = Math.min(340, window.innerWidth - 24);
-        popover.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
-        popover.style.top = `${Math.max(8, rect.bottom + 7)}px`;
+    const activeCell = ctx.host.matches('.vela-cell')
+        ? ctx.host
+        : ctx.host.querySelector<HTMLElement>('.vela-cell[data-active="1"]') ?? ctx.host.querySelector<HTMLElement>('.vela-cell');
+    const positionControls = (): void => {
+        const rect = activeCell?.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+        const bottom = Math.max(10, window.innerHeight - rect.bottom + 12);
+        const center = rect.left + rect.width / 2;
+        bar.style.left = `${center}px`;
+        bar.style.bottom = `${bottom}px`;
+        hint.style.left = `${center}px`;
+        hint.style.bottom = `${bottom + bar.offsetHeight + 12}px`;
+        datePopover.style.bottom = `${bottom + bar.offsetHeight + 8}px`;
+        datePopover.style.left = `${Math.max(12, Math.min(center + 90, window.innerWidth - 232))}px`;
+        datePopover.style.transform = 'none';
     };
-    place();
+    positionControls();
+    window.addEventListener('resize', positionControls);
+    doc.addEventListener('scroll', positionControls, true);
+
+    const startButton = bar.querySelector<HTMLButtonElement>('[data-role="start-bar"]')!;
+    const backButton = bar.querySelector<HTMLButtonElement>('[data-role="back"]')!;
+    const playButton = bar.querySelector<HTMLButtonElement>('[data-role="play"]')!;
+    const nextButton = bar.querySelector<HTMLButtonElement>('[data-role="next"]')!;
+    const pauseButton = bar.querySelector<HTMLButtonElement>('[data-role="pause"]')!;
+    const speedSelect = bar.querySelector<HTMLSelectElement>('[data-role="speed"]')!;
+    const timeframeSelect = bar.querySelector<HTMLSelectElement>('[data-role="timeframe"]')!;
+    const dateButton = bar.querySelector<HTMLButtonElement>('[data-role="date"]')!;
+    const dateInput = datePopover.querySelector<HTMLInputElement>('[data-role="date-input"]')!;
+    const pinButton = bar.querySelector<HTMLButtonElement>('[data-role="pin"]')!;
+    const status = bar.querySelector<HTMLElement>('[data-role="status"]')!;
+    const initialTimeframe = timeframeOption(ctx.timeframe);
+    timeframeSelect.value = initialTimeframe;
+    dateInput.value = localDateValue(chart.replay.bounds?.last ?? Date.now());
 
     let disposed = false;
+    let picking = false;
+    let switching = false;
     let replayDayEnd: number | null = null;
-    const updateControls = (): void => {
-        const state = chart.replay.state;
+    let offPick: (() => void) | null = null;
+
+    const setStatus = (message: string): void => { status.textContent = message; };
+    const update = (): void => {
+        const state: ReplayState = chart.replay.state;
         backButton.disabled = !state.active || state.cursorTime == null;
         nextButton.disabled = !state.active || state.nextTime == null || (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd));
         playButton.disabled = !state.active || state.nextTime == null;
-        playButton.textContent = state.playing ? 'Pause' : 'Play';
-        stopButton.disabled = !state.active;
+        pauseButton.disabled = !state.active || !state.playing;
+        startButton.textContent = picking ? 'Choose candle…' : 'Start bar';
+        startButton.setAttribute('aria-pressed', String(picking));
     };
-    const setStatus = (message: string, kind: 'info' | 'error' = 'info'): void => {
-        status.textContent = message;
-        status.dataset.kind = kind;
+
+    const stopPicking = (): void => {
+        picking = false;
+        offPick?.();
+        offPick = null;
+        hint.hidden = true;
+        update();
     };
+
+    const startAt = async (time: number): Promise<void> => {
+        stopPicking();
+        replayDayEnd = replayDayBoundsAt(time).dayEnd;
+        setStatus(`Starting at ${formatTime(time)}…`);
+        try {
+            await chart.replay.start({ from: time });
+            if (disposed) return;
+            const activeTimeframe = chart.market.timeframe ?? '30';
+            setStatus(`Paused at ${formatTime(chart.replay.state.cursorTime)} · ${FRAME_LABEL[activeTimeframe] ?? activeTimeframe}`);
+            update();
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : 'Could not start replay.');
+        }
+    };
+
+    const beginPicking = (): void => {
+        if (switching) return;
+        picking = true;
+        hint.hidden = false;
+        datePopover.hidden = true;
+        offPick?.();
+        offPick = chart.renderer.onClick(({ time }) => {
+            if (!picking) return;
+            if (time == null) {
+                setStatus('Click on a candle in the chart.');
+                return;
+            }
+            void startAt(time);
+        });
+        setStatus('Click a candle to choose the replay start.');
+        update();
+    };
+
+    const changeTimeframe = async (): Promise<void> => {
+        const nextTimeframe = timeframeSelect.value;
+        if (chart.market.timeframe === nextTimeframe || switching) return;
+        if (ctx.chart !== chart) {
+            setStatus('The selected chart changed. Close Replay and reopen it on the chart to replay.');
+            timeframeSelect.value = timeframeOption(chart.market.timeframe ?? '30');
+            return;
+        }
+        switching = true;
+        startButton.disabled = true;
+        dateButton.disabled = true;
+        setStatus(`Loading ${FRAME_LABEL[nextTimeframe]} candles…`);
+        try {
+            const marketChanged = new Promise<void>((resolve, reject) => {
+                const timeout = window.setTimeout(() => {
+                    unsubscribe();
+                    reject(new Error('Timed out while changing timeframe.'));
+                }, 30_000);
+                const unsubscribe = chart.on('market:changed', (market) => {
+                    if (market.timeframe !== nextTimeframe) return;
+                    window.clearTimeout(timeout);
+                    unsubscribe();
+                    resolve();
+                });
+                ctx.setTimeframe(nextTimeframe);
+            });
+            await marketChanged;
+            if (!disposed) {
+                setStatus(`Using ${FRAME_LABEL[nextTimeframe]} candles. Click a candle to start.`);
+                if (picking) beginPicking();
+            }
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : 'Could not change timeframe.');
+            timeframeSelect.value = timeframeOption(chart.market.timeframe ?? '30');
+        } finally {
+            switching = false;
+            startButton.disabled = false;
+            dateButton.disabled = false;
+        }
+    };
+
     const offStep = chart.on('replay:step', (event) => {
         const state = chart.replay.state;
         if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
             chart.replay.pause();
             setStatus(`End of selected day · last candle ${formatTime(event.cursorTime)}`);
         }
-        updateControls();
+        update();
     });
-    const offStart = chart.on('replay:start', () => updateControls());
-    const offPlay = chart.on('replay:play', () => updateControls());
-    const offPause = chart.on('replay:pause', () => updateControls());
+    const offStart = chart.on('replay:start', () => update());
+    const offPlay = chart.on('replay:play', () => update());
+    const offPause = chart.on('replay:pause', () => update());
     const offEnd = chart.on('replay:end', ({ reason }) => {
         setStatus(reason === 'stopped' ? 'Replay stopped.' : 'Replay finished.');
-        updateControls();
+        update();
     });
 
     const close = (): void => {
         if (disposed) return;
         disposed = true;
-        if (chart.replay.state.playing) chart.replay.pause();
+        stopPicking();
+        if (chart.replay.state.active) chart.replay.stop();
         offStep(); offStart(); offPlay(); offPause(); offEnd();
-        doc.removeEventListener('pointerdown', onOutside, true);
         doc.removeEventListener('keydown', onKeyDown, true);
-        window.removeEventListener('resize', place);
-        popover.remove();
-        style.remove();
-        closeOpenPopover = null;
-    };
-    const onOutside = (event: Event): void => {
-        const target = event.target;
-        if (target instanceof Node && (popover.contains(target) || trigger?.contains(target))) return;
-        close();
+        window.removeEventListener('resize', positionControls);
+        doc.removeEventListener('scroll', positionControls, true);
+        datePopover.remove(); hint.remove(); bar.remove(); style.remove();
+        closeOpenReplay = null;
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-        if (event.key === 'Escape') close();
+        if (event.key === 'Escape') {
+            if (picking) {
+                stopPicking();
+                setStatus('Replay selection cancelled.');
+            } else if (!datePopover.hidden) {
+                datePopover.hidden = true;
+            }
+        }
     };
-    closeOpenPopover = close;
-    doc.addEventListener('pointerdown', onOutside, true);
+    closeOpenReplay = close;
     doc.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', place);
 
-    popover.querySelector<HTMLButtonElement>('.vela-replay-close')!.addEventListener('click', close);
-    popover.querySelector<HTMLButtonElement>('[data-role="replay-start"]')!.addEventListener('click', () => {
-        void startReplay();
+    startButton.addEventListener('click', () => {
+        if (picking) {
+            stopPicking();
+            setStatus('Replay selection cancelled.');
+        } else {
+            beginPicking();
+        }
     });
     backButton.addEventListener('click', () => {
         const state = chart.replay.state;
         if (!state.active || state.cursorTime == null) return;
         chart.replay.pause();
-        replayDayEnd = replayDayEnd ?? parseReplayDateTime(dateInput.value)?.dayEnd ?? null;
         void chart.replay.start({ from: state.cursorTime - 1 }).then(() => {
             setStatus(`Paused at ${formatTime(chart.replay.state.cursorTime)}.`);
-            updateControls();
+            update();
         });
+    });
+    playButton.addEventListener('click', () => {
+        const state = chart.replay.state;
+        if (!state.active || state.nextTime == null) return;
+        if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
+            setStatus('End of selected day. Choose another candle or date.');
+            return;
+        }
+        chart.replay.play(SPEEDS[speedSelect.value] ?? 200);
+        setStatus('Playing…');
     });
     nextButton.addEventListener('click', () => {
         const state = chart.replay.state;
         if (!state.active || state.nextTime == null) return;
-        replayDayEnd = replayDayEnd ?? parseReplayDateTime(dateInput.value)?.dayEnd ?? null;
         if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
-            setStatus('End of selected day. Choose another day to continue.');
-            updateControls();
+            setStatus('End of selected day. Choose another candle or date.');
             return;
         }
         chart.replay.step();
-        updateControls();
+        update();
     });
-    playButton.addEventListener('click', () => {
-        const state = chart.replay.state;
-        if (state.playing) {
-            chart.replay.pause();
-            setStatus(`Paused at ${formatTime(state.cursorTime)}.`);
+    pauseButton.addEventListener('click', () => {
+        chart.replay.pause();
+        setStatus(`Paused at ${formatTime(chart.replay.state.cursorTime)}.`);
+    });
+    timeframeSelect.addEventListener('change', () => { void changeTimeframe(); });
+    dateButton.addEventListener('click', () => {
+        stopPicking();
+        datePopover.hidden = !datePopover.hidden;
+    });
+    datePopover.querySelector<HTMLButtonElement>('[data-role="go-date"]')!.addEventListener('click', () => {
+        const day = parseReplayDate(dateInput.value);
+        if (!day) {
+            setStatus('Choose a valid date.');
             return;
         }
-        if (!state.active || state.nextTime == null) return;
-        replayDayEnd = replayDayEnd ?? parseReplayDateTime(dateInput.value)?.dayEnd ?? null;
-        if (replayDayEnd != null && replayDayIsComplete(state.nextTime, replayDayEnd)) {
-            setStatus('End of selected day. Choose another day to continue.');
-            updateControls();
-            return;
-        }
-        chart.replay.play(900);
-        setStatus('Playing through the selected day…');
+        datePopover.hidden = true;
+        replayDayEnd = day.dayEnd;
+        void startAt(day.from);
     });
-    stopButton.addEventListener('click', () => {
-        chart.replay.stop();
-        replayDayEnd = null;
-        setStatus('Replay stopped.');
-        updateControls();
+    pinButton.addEventListener('click', () => {
+        const pinned = pinButton.getAttribute('aria-pressed') !== 'true';
+        pinButton.setAttribute('aria-pressed', String(pinned));
+        bar.dataset.pinned = String(pinned);
+        pinButton.title = pinned ? 'Unpin replay controls' : 'Pin replay controls';
+        setStatus(pinned ? 'Replay controls pinned.' : 'Replay controls unpinned.');
     });
+    bar.querySelector<HTMLButtonElement>('[data-role="close"]')!.addEventListener('click', close);
 
-    async function startReplay(): Promise<void> {
-        const range = parseReplayDateTime(dateInput.value);
-        if (!range) {
-            setStatus('Choose a valid date and time.', 'error');
-            return;
-        }
-        const timeframe = timeframeSelect.value;
-        if (ctx.chart !== chart) {
-            setStatus('The selected chart changed. Close Replay and reopen it on the chart to replay.', 'error');
-            return;
-        }
-        setStatus('Preparing the chart and loading history…');
-        try {
-            if (chart.market.timeframe !== timeframe) {
-                const marketChanged = new Promise<void>((resolve, reject) => {
-                    const timeout = window.setTimeout(() => {
-                        unsubscribe();
-                        reject(new Error('Timed out while changing timeframe.'));
-                    }, 30_000);
-                    const unsubscribe = chart.on('market:changed', (market) => {
-                        if (market.timeframe !== timeframe) return;
-                        window.clearTimeout(timeout);
-                        unsubscribe();
-                        resolve();
-                    });
-                    ctx.setTimeframe(timeframe);
-                });
-                await marketChanged;
-            }
-            replayDayEnd = range.dayEnd;
-            await chart.replay.start({ from: range.from });
-            if (disposed) return;
-            const state: ReplayState = chart.replay.state;
-            setStatus(`Paused at ${formatTime(state.cursorTime)} · replay will stop at the end of this day.`);
-            updateControls();
-        } catch (error) {
-            setStatus(error instanceof Error ? error.message : 'Could not start replay.', 'error');
-        }
+    update();
+    if (chart.market.timeframe === initialTimeframe) {
+        beginPicking();
+    } else {
+        void changeTimeframe().then(() => {
+            if (!disposed && chart.market.timeframe === initialTimeframe) beginPicking();
+        });
     }
-
-    updateControls();
 }
