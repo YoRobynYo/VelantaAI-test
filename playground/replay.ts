@@ -106,11 +106,20 @@ function formatTime(time: number | null): string {
     return time == null ? '—' : new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-function timeframeOption(timeframe: string): string {
-    return timeframe === '60' || timeframe === '30' || timeframe === '15' ? timeframe : '30';
+export const REPLAY_TIMEFRAMES = [
+    { value: '15', label: '15m' },
+    { value: '30', label: '30m' },
+    { value: '60', label: '1h' },
+    { value: '240', label: '4h' },
+    { value: 'D', label: 'Daily' },
+] as const;
+
+export function replayTimeframeOption(timeframe: string): string {
+    const normalized = timeframe === '1D' ? 'D' : timeframe;
+    return REPLAY_TIMEFRAMES.some((option) => option.value === normalized) ? normalized : '30';
 }
 
-const FRAME_LABEL: Record<string, string> = { '60': '1h', '30': '30m', '15': '15m' };
+const FRAME_LABEL: Record<string, string> = Object.fromEntries(REPLAY_TIMEFRAMES.map(({ value, label }) => [value, label]));
 const SPEEDS: Record<string, number> = { '1×': 1000, '2×': 500, '5×': 200, '10×': 100 };
 
 let closeOpenReplay: (() => void) | null = null;
@@ -148,7 +157,7 @@ function openReplayBar(ctx: WidgetContext): void {
         <button data-role="pause" type="button" title="Pause replay" aria-label="Pause replay">Ⅱ</button>
         <select class="vela-replay-speed" data-role="speed" aria-label="Replay speed"><option>1×</option><option>2×</option><option selected>5×</option><option>10×</option></select>
         <span class="vela-replay-separator" aria-hidden="true"></span>
-        <select class="vela-replay-timeframe" data-role="timeframe" aria-label="Replay candle timeframe"><option value="60">1h</option><option value="30">30m</option><option value="15">15m</option></select>
+        <select class="vela-replay-timeframe" data-role="timeframe" aria-label="Replay candle timeframe">${REPLAY_TIMEFRAMES.map(({ value, label }) => `<option value="${value}">${label}</option>`).join('')}</select>
         <button data-role="date" type="button" title="Start replay on a selected date"><span aria-hidden="true">${CALENDAR_ICON}</span>Select date</button>
         <button data-role="pin" type="button" title="Pin replay controls" aria-label="Pin replay controls" aria-pressed="false">${PIN_ICON}</button>
         <button data-role="close" type="button" title="Stop replay and close" aria-label="Stop replay and close">${CLOSE_ICON}</button>
@@ -196,7 +205,7 @@ function openReplayBar(ctx: WidgetContext): void {
     const dateInput = datePopover.querySelector<HTMLInputElement>('[data-role="date-input"]')!;
     const pinButton = bar.querySelector<HTMLButtonElement>('[data-role="pin"]')!;
     const status = bar.querySelector<HTMLElement>('[data-role="status"]')!;
-    const initialTimeframe = timeframeOption(ctx.timeframe);
+    const initialTimeframe = replayTimeframeOption(ctx.timeframe);
     timeframeSelect.value = initialTimeframe;
     dateInput.value = localDateValue(chart.replay.bounds?.last ?? Date.now());
 
@@ -263,7 +272,7 @@ function openReplayBar(ctx: WidgetContext): void {
         if (chart.market.timeframe === nextTimeframe || switching) return;
         if (ctx.chart !== chart) {
             setStatus('The selected chart changed. Close Replay and reopen it on the chart to replay.');
-            timeframeSelect.value = timeframeOption(chart.market.timeframe ?? '30');
+            timeframeSelect.value = replayTimeframeOption(chart.market.timeframe ?? '30');
             return;
         }
         switching = true;
@@ -291,7 +300,7 @@ function openReplayBar(ctx: WidgetContext): void {
             }
         } catch (error) {
             setStatus(error instanceof Error ? error.message : 'Could not change timeframe.');
-            timeframeSelect.value = timeframeOption(chart.market.timeframe ?? '30');
+            timeframeSelect.value = replayTimeframeOption(chart.market.timeframe ?? '30');
         } finally {
             switching = false;
             startButton.disabled = false;

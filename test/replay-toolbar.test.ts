@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { parseReplayDate, replayDayBoundsAt, replayDayIsComplete } from '../playground/replay';
+import {
+    parseReplayDate,
+    replayDayBoundsAt,
+    replayDayIsComplete,
+    replayTimeframeOption,
+    REPLAY_TIMEFRAMES,
+} from '../playground/replay';
+
+describe('playground Replay timeframe choices', () => {
+    it('offers 15m, 30m, 1h, 4h, and Daily', () => {
+        expect(REPLAY_TIMEFRAMES.map(({ label }) => label)).toEqual(['15m', '30m', '1h', '4h', 'Daily']);
+    });
+
+    it('preserves supported intervals and defaults unsupported chart intervals to 30m', () => {
+        expect(replayTimeframeOption('15')).toBe('15');
+        expect(replayTimeframeOption('30')).toBe('30');
+        expect(replayTimeframeOption('60')).toBe('60');
+        expect(replayTimeframeOption('240')).toBe('240');
+        expect(replayTimeframeOption('D')).toBe('D');
+        expect(replayTimeframeOption('1D')).toBe('D');
+        expect(replayTimeframeOption('5')).toBe('30');
+    });
+});
 
 describe('playground Replay date and day boundary', () => {
     it('uses local midnight for a date selection and bounds playback at the following midnight', () => {
