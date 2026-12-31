@@ -24,6 +24,7 @@ import {
     type PaperAccount,
     type PaperTakeProfitLevel,
 } from './paper-account';
+import { duplicatePositionPlanIds, findPositionPlanDrawing, isPositionPlanDrawing as isPositionPlan, PositionPlanDismissals, positionPlanLabel } from './trade-ticket-preview';
 
 const PANEL_ID = 'playground.trade-ticket';
 const ICON_ID = 'playground.trade';
@@ -34,7 +35,6 @@ const DEFAULT_PLAN_LEVEL_FRACTION = 0.0015;
 /** Default shares for extra TP levels: TP2 50%, TP3 20%, TP4 10% (then 10% each). */
 const EXTRA_TP_DEFAULT_FRACTIONS = [0.5, 0.2, 0.1];
 const MAX_EXTRA_TP_LEVELS = 6;
-const POSITION_PLAN_PREFIX = 'PAPER POSITION PLAN · ';
 const ICON = '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 12.75h11.5M3.25 10.25l2.5-2.5 2 1.5 4-5"/><path d="M9.75 4.25h2v2"/></svg>';
 
 const CSS = `
@@ -145,19 +145,6 @@ interface PositionPlanLevels {
     stopLoss: number;
     takeProfit: number;
     extraTakeProfits?: number[];
-}
-
-function positionPlanLabel(symbol: string): string {
-    return `${POSITION_PLAN_PREFIX}${symbol}`;
-}
-
-function isPositionPlan(drawing: SerializedDrawing, symbol?: string): boolean {
-    const label = drawing.text?.value ?? '';
-    return drawing.type === 'position' && (symbol ? label === positionPlanLabel(symbol) : label.startsWith(POSITION_PLAN_PREFIX));
-}
-
-function findPositionPlan(items: SerializedDrawing[], symbol: string): SerializedDrawing | undefined {
-    return items.find((drawing) => isPositionPlan(drawing, symbol));
 }
 
 function positionPlanLevels(drawing: SerializedDrawing | undefined): PositionPlanLevels | null {
@@ -415,6 +402,7 @@ export function registerTradeTicket(): () => void {
             let side: 'buy' | 'sell' = 'buy';
             let lastBar: OHLCV | null = null;
             let activeChart: Vela | null = null;
+            const planDismissals = new PositionPlanDismissals();
             // One live price per symbol, shared by every chart showing that symbol: in
             // multi-screen, each cell's own last bar can land a moment apart (different
             // timeframes), so the Market tags disagreed. Every bound chart feeds this
@@ -448,7 +436,7 @@ export function registerTradeTicket(): () => void {
             };
             const accountMark = (): number | undefined => account.position?.symbol === ctx.symbol ? livePriceFor(ctx.symbol) : undefined;
             const drawings = (): SerializedDrawing[] => activeChart?.drawings.all() ?? [];
-            const findPlan = (symbol = ctx.symbol): SerializedDrawing | undefined => findPositionPlan(drawings(), symbol);
+            const findPlan = (symbol = ctx.symbol): SerializedDrawing | undefined => findPositionPlanDrawing(drawings(), symbol, planDrawingId);
             // Every chart in the shell: the workspace context lists all cells (the
             // single-chart widget context has no `cells`, so it degrades to the active
             // chart alone). Used to keep the preview on the selected chart only and to
@@ -456,6 +444,9 @@ export function registerTradeTicket(): () => void {
             const allCharts = (): Vela[] => {
                 const cells = (ctx as WorkspaceWidgetContext).cells;
                 return Array.isArray(cells) && cells.length > 0 ? cells.map((c) => c.chart) : (activeChart ? [activeChart] : []);
+            };
+            const removeDuplicatePlans = (chart: Vela, preferredId?: string | null): void => {
+                for (const id of duplicatePositionPlanIds(chart.drawings.all(), preferredId)) chart.drawings.remove(id);
             };
             const planProps = (drawing: SerializedDrawing | undefined): Record<string, unknown> => drawing?.props ?? {};
             const levelInvalid = (sideValue: 'buy' | 'sell', entry: number, level: 'stopLoss' | 'takeProfit', price: number): boolean => {
@@ -839,6 +830,7 @@ export function registerTradeTicket(): () => void {
                     // button or tags. (Re-raised on every write: a user reorder can
                     // demote it between writes.)
                     if (planDrawingId) activeChart.drawings.bringToFront(planDrawingId);
+                    removeDuplicatePlans(activeChart, planDrawingId);
                     for (const drawing of drawings()) {
                         if (isPositionPlan(drawing) && drawing.text?.value !== positionPlanLabel(symbol)) {
                             activeChart.drawings.show(drawing.id, false);
@@ -859,6 +851,7 @@ export function registerTradeTicket(): () => void {
             const syncPlanningDrawing = (resetLevels = false): void => {
                 if (!activeChart) return;
                 const symbol = ctx.symbol;
+                if (planDismissals.has(activeChart, symbol)) return;
                 const position = account.position?.symbol === symbol ? account.position : null;
                 const reference = position?.entryPrice ?? entryPrice() ?? lastBar?.close;
                 if (reference === undefined || !Number.isFinite(reference) || reference <= 0) return;
@@ -1155,6 +1148,7 @@ export function registerTradeTicket(): () => void {
                 if (button === placeButton) continue;
                 button.addEventListener('click', () => {
                     if (account.position) return;
+                    if (activeChart) planDismissals.restore(activeChart, ctx.symbol);
                     selectSide(button.dataset.side === 'sell' ? 'sell' : 'buy');
                     syncPlanningDrawing(true);
                     setFeedback();
@@ -1277,6 +1271,7 @@ export function registerTradeTicket(): () => void {
                     // hiding while still bound would fire a drawing edit that re-syncs
                     // (and re-shows) the plan there.
                     for (const other of allCharts()) {
+                        removeDuplicatePlans(other);
                         if (other === chart) continue;
                         for (const drawing of other.drawings.all()) {
                             if (isPositionPlan(drawing)) other.drawings.show(drawing.id, false);
@@ -1403,6 +1398,10 @@ export function registerTradeTicket(): () => void {
                         if (syncingDrawing) return;
                         if (id !== planDrawingId) return;
                         planDrawingId = null;
+                        if (account.position?.symbol !== ctx.symbol && account.pending?.symbol !== ctx.symbol) {
+                            planDismissals.dismiss(chart, ctx.symbol);
+                            return;
+                        }
                         queueMicrotask(() => {
                             if (activeChart === chart) {
                                 syncPlanningDrawing(false);

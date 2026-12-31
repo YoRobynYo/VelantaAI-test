@@ -1054,6 +1054,7 @@ registerDrawingType({
     group: 'measure',
     label: msg('drawing.position.label', 'Long/Short Position'),
     icon: POSITION_ICON,
+    placementHint: msg('drawing.position.placementHint', 'Click entry, then click target'),
     defaultStyle: { lineColor: DEFAULT_DRAWING_COLOR, lineWidth: 1, lineStyle: 'solid' },
     create: (init) => new PositionTool(init),
 });

@@ -417,6 +417,7 @@
     "drawing.position.lossSize": "Loss {loss}  ·  Size {size}",
     "drawing.position.option.long": "Long",
     "drawing.position.option.short": "Short",
+    "drawing.position.placementHint": "Click entry, then click target",
     "drawing.position.profitColor": "Profit zone",
     "drawing.position.quantity": "Position size",
     "drawing.position.riskPercent": "Risk %",

@@ -36,6 +36,30 @@ function longBox(): PositionTool {
 }
 
 describe('position tool / trade progress', () => {
+    it('places a Long box from entry followed by a higher target', () => {
+        const d = createDrawing('position', {
+            paneId: 'price',
+            anchors: [{ time: 0, price: 50 }, { time: 10 * HR, price: 60 }],
+        })! as PositionTool;
+        d.onPlaced(projector([]));
+        expect(d.anchors).toHaveLength(3);
+        expect(d.anchors[0]!.price).toBe(50);
+        expect(d.anchors[1]!.price).toBe(45);
+        expect(d.anchors[2]!.price).toBe(60);
+    });
+
+    it('places a Short box from entry followed by a lower target', () => {
+        const d = createDrawing('position', {
+            paneId: 'price',
+            anchors: [{ time: 0, price: 50 }, { time: 10 * HR, price: 40 }],
+        })! as PositionTool;
+        d.onPlaced(projector([]));
+        expect(d.anchors).toHaveLength(3);
+        expect(d.anchors[0]!.price).toBe(50);
+        expect(d.anchors[1]!.price).toBe(55);
+        expect(d.anchors[2]!.price).toBe(40);
+    });
+
     it('stays a plan while price never reaches the entry', () => {
         const t = computePositionTrade(bars([[55, 56, 52, 54], [54, 57, 51, 56]]), 50, 45, 60);
         expect(t).toEqual({ status: 'pending' });
