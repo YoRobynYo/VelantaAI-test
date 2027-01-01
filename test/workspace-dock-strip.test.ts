@@ -150,4 +150,19 @@ describe('layout regions', () => {
         offColumn();
         offChart();
     });
+
+    it("places a leading panel before the chart so it takes space instead of covering it", () => {
+        const offLeading = registerSidePanel({ id: 'test.leading', title: 'Leading', icon: 'pen', placement: 'leading', mount: () => {} });
+        const { ws, root } = mountWorkspace();
+        const panel = root.querySelector<HTMLElement>('.vela-panel-test\\.leading')!;
+
+        expect(panel.parentElement?.className).toBe('vela-ws-main');
+        expect(panel.dataset.placement).toBe('leading');
+        expect(panel.style.order).toBe('-1');
+        ws.context().togglePanel('test.leading', true);
+        expect(panel.hidden).toBe(false);
+
+        ws.destroy();
+        offLeading();
+    });
 });

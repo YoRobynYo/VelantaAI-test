@@ -206,9 +206,9 @@ describe('surface open/close events', () => {
         const picker = new LayoutPicker({
             trigger: button(host),
             host,
-            shape: () => ({ rows: 1, cols: 1 }),
+            screens: () => [{ id: '1', label: '1 screen', checked: true }],
             presets: () => [],
-            onSelectGrid: () => {},
+            onSelectScreen: () => {},
             onSelectPreset: () => {},
             syncs: () => [],
             onToggleSync: () => {},
@@ -296,9 +296,9 @@ describe('surface open/close events', () => {
         const picker = new LayoutPicker({
             trigger,
             host,
-            shape: () => ({ rows: 1, cols: 1 }),
+            screens: () => [{ id: '1', label: '1 screen', checked: true }],
             presets: () => [],
-            onSelectGrid: () => {},
+            onSelectScreen: () => {},
             onSelectPreset: () => {},
             syncs: () => [],
             onToggleSync: () => {},

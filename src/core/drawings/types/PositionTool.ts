@@ -2,6 +2,7 @@ import { msg } from '../../i18n/message';
 import type { MessageLike, Translator } from '../../i18n/types';
 import { localizeNumberText, textOf } from '../../i18n/text';
 import { Drawing, type AnchorSlot, type SerializedDrawing } from '../Drawing';
+import type { DrawingHit } from '../Drawing';
 import type { Projector } from '../geometry';
 import type { SettingsSchema } from '../schema';
 import { LINE_FIELDS, TEXT_SIZE_OPTIONS } from '../schema';
@@ -102,6 +103,126 @@ export const DIRECTION_OPTIONS: ReadonlyArray<{ value: string; label: MessageLik
  * stop and the position size. Zone colors, the label text (visibility, size, color, level
  * prices), and the three price levels are all editable through settings.
  */
+export const TICKET_PLAN_PRICE_STUB_PX = Math.round((2 * 96) / 2.54);
+export const TICKET_PLAN_ENTRY_BADGE_WIDTH = 150;
+export const TICKET_PLAN_ENTRY_BADGE_HEIGHT = 18;
+export const TICKET_PLAN_CONTROL_SIZE = 12;
+export const TICKET_PLAN_LEVEL_BUTTON_WIDTH = 44;
+export const TICKET_PLAN_LEVEL_BUTTON_HEIGHT = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
+/** Gap between a small idle TP/SL tag and the entry tag: exactly 1px, top and bottom. */
+export const TICKET_PLAN_IDLE_TAG_GAP = 1;
+/** Center distance from Market to a small idle tag: entry half-height + 1px gap + idle half-height. */
+export const TICKET_PLAN_IDLE_BUTTON_OFFSET = TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2 + TICKET_PLAN_IDLE_TAG_GAP + TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2;
+/** Preview entry row pieces (TradingView-style): minus circle, Buy/Sell button, units tag. */
+export const TICKET_PLAN_MINUS_RADIUS = 9;
+export const TICKET_PLAN_SIDE_BUTTON_WIDTH = 52;
+export const TICKET_PLAN_ROW_GAP = 6;
+/** Long TP/SL tag width; both levels share it so the tags line up. It spans the full entry
+ *  tag width, so every row starts and ends at the same x. */
+export const TICKET_PLAN_LONG_TAG_WIDTH = TICKET_PLAN_ENTRY_BADGE_WIDTH;
+/** Gap between a tag's right end and the ring column at its right. */
+export const TICKET_PLAN_RING_GAP = 12;
+/** Clear space between the ring column and the price-axis labels: the whole preview
+ *  group (minus, button, tags, ring) shifts left to leave this gap. */
+export const TICKET_PLAN_AXIS_GAP = 80;
+/** Small grey drag-grip plate shown at the left of TP/SL tags. */
+export const TICKET_PLAN_GRIP_WIDTH = 14;
+
+/** Horizontal layout of one preview row: [minus] gap [button] gap [tag] gap [ring].
+ *  Anchored so all three rows share one minus column, one tag left edge and one tag right
+ *  edge, with the ring column clear of the tags and ~80px clear of the price axis. Only on
+ *  a very narrow plot do the pieces squeeze, and then they compress in place instead of
+ *  running off either edge. */
+export function ticketPlanRowLayout(plotWidth: number): { minusX: number; buttonX: number; tagX: number; tagRight: number; spineX: number } {
+    const ringX = Math.max(0, plotWidth - TICKET_PLAN_AXIS_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
+    const tagRight = Math.max(0, ringX - TICKET_PLAN_RING_GAP - TICKET_PLAN_CONTROL_SIZE / 2);
+    const width = Math.min(TICKET_PLAN_ENTRY_BADGE_WIDTH, Math.max(0, tagRight - (TICKET_PLAN_MINUS_RADIUS * 2 + TICKET_PLAN_ROW_GAP * 2 + TICKET_PLAN_SIDE_BUTTON_WIDTH)));
+    const tagX = Math.max(0, tagRight - width);
+    const buttonX = Math.max(TICKET_PLAN_MINUS_RADIUS, tagX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_SIDE_BUTTON_WIDTH);
+    const minusX = Math.max(TICKET_PLAN_MINUS_RADIUS, buttonX - TICKET_PLAN_ROW_GAP - TICKET_PLAN_MINUS_RADIUS);
+    return { minusX, buttonX, tagX, tagRight, spineX: ringX };
+}
+
+/** Width of the dark entry tag: the shared row width, squeezed only when the plot itself
+ *  cannot hold the full row. */
+export function ticketPlanEntryTagWidth(plotWidth: number): number {
+    const layout = ticketPlanRowLayout(plotWidth);
+    return Math.max(0, layout.tagRight - layout.tagX);
+}
+
+/** Rectangle of a level tag (small idle tag or long ticked/dragged tag) for painting + hit-testing.
+ *  Long tags start where the Buy/Sell button starts and end where the entry tag ends; idle tags
+ *  keep the small width, left-aligned with the entry tag. */
+export function ticketPlanTagRect(layout: { tagX: number; tagRight: number; buttonX?: number }, y: number, plotHeight: number, long: boolean): { x: number; top: number; width: number; height: number } {
+    const x = long && layout.buttonX !== undefined ? Math.min(layout.buttonX, layout.tagX) : layout.tagX;
+    const width = long ? Math.max(0, layout.tagRight - x) : TICKET_PLAN_LEVEL_BUTTON_WIDTH;
+    return {
+        x,
+        top: Math.max(2, Math.min(y - TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, plotHeight - TICKET_PLAN_LEVEL_BUTTON_HEIGHT - 2)),
+        width,
+        height: TICKET_PLAN_LEVEL_BUTTON_HEIGHT,
+    };
+}
+
+/** Shared rectangle for painting and hit-testing a ticket's compact TP/SL pill. */
+export function ticketPlanLevelButtonRect(buttonLeft: number, y: number, plotHeight: number): { x: number; top: number; width: number; height: number } {
+    return {
+        x: buttonLeft,
+        top: Math.max(2, Math.min(y - TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, plotHeight - TICKET_PLAN_LEVEL_BUTTON_HEIGHT - 2)),
+        width: TICKET_PLAN_LEVEL_BUTTON_WIDTH,
+        height: TICKET_PLAN_LEVEL_BUTTON_HEIGHT,
+    };
+}
+
+/** Shared chart coordinates for the fixed Market marker and the vertical TP/SL control spine. */
+export function ticketPlanMarkerLayout(plotWidth: number): { stubStart: number; buyX: number; stopX: number; targetX: number } {
+    const layout = ticketPlanRowLayout(plotWidth);
+    const stubStart = layout.tagRight;
+    const buyX = layout.tagX;
+    return { stubStart, buyX, stopX: layout.spineX, targetX: layout.spineX };
+}
+
+/** Minimum edge-to-edge gap between stacked preview rows (tags, minus circles, rings). */
+export const TICKET_PLAN_MIN_TAG_GAP = 1;
+
+/** One row's desired centre Y (true price, or the idle 1px-from-entry position) plus its
+ *  half-height including borders/minus circles. `side` is -1 above entry, +1 below. */
+export interface TicketPlanTagPlacement {
+    key: string;
+    side: -1 | 1;
+    desiredY: number;
+    halfHeight: number;
+}
+
+/**
+ * Push preview tags apart so rows never overlap, measured edge-to-edge (including borders
+ * and minus circles). The entry row stays centred on Market; on each side the rows stack
+ * outward — the nearest row keeps at least 1px from the entry, each further row at least
+ * 1px beyond the previous. Rows already further apart stay at their true prices. Returns
+ * centre Ys keyed by placement key. Pure pixel math, recomputed on every paint/hit-test,
+ * so it applies on first load and after every zoom, scroll, resize and price update.
+ */
+export function ticketPlanDeoverlappedYs(
+    entryY: number,
+    entryHalfHeight: number,
+    placements: ReadonlyArray<TicketPlanTagPlacement>,
+): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const side of [-1, 1] as const) {
+        const rows = placements.filter((p) => p.side === side).sort((a, b) => Math.abs(a.desiredY - entryY) - Math.abs(b.desiredY - entryY));
+        let cursorEdge = entryY + side * entryHalfHeight; // nearest edge of the last placed row
+        for (const row of rows) {
+            const minCenter = side < 0
+                ? cursorEdge - TICKET_PLAN_MIN_TAG_GAP - row.halfHeight
+                : cursorEdge + TICKET_PLAN_MIN_TAG_GAP + row.halfHeight;
+            const y = side < 0 ? Math.min(row.desiredY, minCenter) : Math.max(row.desiredY, minCenter);
+            out.set(row.key, y);
+            cursorEdge = y + side * row.halfHeight;
+        }
+    }
+    return out;
+}
+
 export class PositionTool extends Drawing {
     readonly type = 'position' as const;
 
@@ -143,6 +264,28 @@ export class PositionTool extends Drawing {
      *  entry fills, draw a dashed line from the fill to the current (or exit) price, and
      *  add the trade's state to the header. */
     showProgress!: boolean;
+    /** Ticket plans show only draggable stop/target handles; the entry reference stays fixed. */
+    dragHandlesOnly!: boolean;
+    /** Once moved, a ticket stop follows its actual price instead of the fixed idle position. */
+    ticketPlanStopMoved!: boolean;
+    /** Once moved, a ticket target follows its actual price instead of the fixed idle position. */
+    ticketPlanTargetMoved!: boolean;
+    /** Latest market price for the ticket's fixed, short right-edge price line. */
+    priceLinePrice!: number | undefined;
+    /** Fixed base-unit quantity used for the ticket plan's live quote-currency P/L preview. */
+    plannedQuantity!: number | undefined;
+    /** Preview only: TP ticked in the order panel (long amount tag). */
+    ticketPlanTargetActive!: boolean;
+    /** Preview only: SL ticked in the order panel (long amount tag). */
+    ticketPlanStopActive!: boolean;
+/** Preview entry tag suffix: 'Market' | 'Limit' | 'Stop'. */
+    ticketPlanOrderTypeLabel!: string | undefined;
+    /** Preview only: level sits on the wrong side of entry (red "!" badge). */
+    ticketPlanStopInvalid!: boolean;
+    ticketPlanTargetInvalid!: boolean;
+    /** Extra take-profit levels beyond the main TP, nearest first (anchors 3+). */
+    ticketPlanExtraTargets!: Array<{ moved: boolean; active: boolean; invalid: boolean; fraction?: number }>;
+    /** Handles 100+ are chart buttons for extra TPs (remove = 100+level, drag/open = 200+level). */
 
     /** Last replay, keyed by the bars fingerprint + the levels + the time span. */
     private tradeCache: { key: string; trade: PositionTrade } | null = null;
@@ -160,6 +303,14 @@ export class PositionTool extends Drawing {
         if (this.profitColor === undefined) this.profitColor = PositionTool.DEFAULT_PROFIT_COLOR;
         if (this.lossColor === undefined) this.lossColor = PositionTool.DEFAULT_LOSS_COLOR;
         if (this.showProgress === undefined) this.showProgress = true;
+        if (this.dragHandlesOnly === undefined) this.dragHandlesOnly = false;
+        if (this.ticketPlanStopMoved === undefined) this.ticketPlanStopMoved = false;
+        if (this.ticketPlanTargetMoved === undefined) this.ticketPlanTargetMoved = false;
+        if (this.ticketPlanTargetActive === undefined) this.ticketPlanTargetActive = false;
+        if (this.ticketPlanStopActive === undefined) this.ticketPlanStopActive = false;
+        if (this.ticketPlanStopInvalid === undefined) this.ticketPlanStopInvalid = false;
+        if (this.ticketPlanTargetInvalid === undefined) this.ticketPlanTargetInvalid = false;
+        if (!Array.isArray(this.ticketPlanExtraTargets)) this.ticketPlanExtraTargets = [];
     }
 
     /**
@@ -262,10 +413,22 @@ export class PositionTool extends Drawing {
         }
     }
 
+    /** Price of extra take-profit level `level` (0-based; anchors 3+). */
+    extraTargetPrice(level: number): number {
+        return this.anchors[3 + level]?.price ?? 0;
+    }
+
+    /** Share (0–1) of the planned quantity shown on extra TP `level`'s tag, if set. */
+    extraTargetFraction(level: number): number | undefined {
+        const f = this.ticketPlanExtraTargets?.[level]?.fraction;
+        return typeof f === 'number' && Number.isFinite(f) && f > 0 ? f : undefined;
+    }
+
     anchorSchema(): { min: number; max: number; slots: AnchorSlot[] } {
         // Click-move-click: click 1 = entry, click 2 = target (max 2 clicks finalize). onPlaced then
-        // derives the stop and rewrites anchors as [entry, stop, target]. The 3 slots give all three
+        // derives the stop (anchor[1] after finalize) and keeps the target as anchor[2]. The 3 slots give all three
         // handles their free axes after placement.
+        const extraSlots: AnchorSlot[] = (this.ticketPlanExtraTargets ?? []).map((_, i) => ({ role: `target${i + 2}`, free: 'both' as const }));
         return {
             min: 2,
             max: 2,
@@ -273,6 +436,7 @@ export class PositionTool extends Drawing {
                 { role: 'entry', free: 'both' },
                 { role: 'stop', free: 'both' },
                 { role: 'target', free: 'both' },
+                ...extraSlots,
             ],
         };
     }
@@ -322,6 +486,13 @@ export class PositionTool extends Drawing {
      * collapse onto one direction. R:R (each side's distance from entry) is preserved.
      */
     override constrainHandleDrag(index: number): void {
+        if (this.dragHandlesOnly && index === 1) { this.ticketPlanStopMoved = true; this.ticketPlanStopActive = true; }
+        if (this.dragHandlesOnly && index === 2) { this.ticketPlanTargetMoved = true; this.ticketPlanTargetActive = true; }
+        if (this.dragHandlesOnly && index >= 3) {
+            const level = index - 3;
+            const meta = this.ticketPlanExtraTargets?.[level];
+            if (meta) { meta.moved = true; meta.active = true; }
+        }
         const entry = this.anchors[0];
         const stop = this.anchors[1];
         const target = this.anchors[2];
@@ -348,6 +519,13 @@ export class PositionTool extends Drawing {
             price: e.price - (a1.price - e.price) / PositionTool.DEFAULT_RR,
         };
         return [e, stop, a1];
+    }
+
+    /** Entry, stop, main target, then any extra TP anchors (indices 3+). */
+    private resolvedAll(): Array<{ time: number; price: number }> | null {
+        const base = this.resolved();
+        if (!base) return null;
+        return [...base, ...this.anchors.slice(3)];
     }
 
     private prices(): { entry: number; stop: number; target: number } | null {
@@ -474,6 +652,10 @@ export class PositionTool extends Drawing {
     }
 
     hitTest(px: number, py: number, proj: Projector, tol: number): boolean {
+        if (this.dragHandlesOnly) {
+            const handle = this.hitHandle(px, py, proj, tol);
+            return handle >= 1 && handle !== 0;
+        }
         const b = this.box(proj);
         if (!b) return false;
         const top = Math.min(b.ey, b.sy, b.ty);
@@ -482,18 +664,174 @@ export class PositionTool extends Drawing {
     }
 
     handlePoints(proj: Projector): Array<[number, number]> {
-        const r = this.resolved();
+        const r = this.resolvedAll();
         if (!r) return [];
         const pts: Array<[number, number]> = [];
-        for (const a of r) {
+        for (let i = 0; i < r.length; i += 1) {
+            const a = r[i]!;
             const y = proj.yOf(a.price, this.paneId);
             if (y == null) return [];
-            pts.push([proj.xOf(a.time), y]);
+            // The ticket's Market marker is fixed; TP and SL dots share an inset vertical stem.
+            // Keep the dots independent of zoom/pan and map their indices to SL then TP.
+            const markers = this.dragHandlesOnly ? ticketPlanMarkerLayout(proj.width) : null;
+            const x = markers
+                ? (i === 0 ? proj.width * 0.18 : i === 1 ? markers.stopX : markers.targetX)
+                : proj.xOf(a.time);
+            pts.push([x, y]);
         }
         return pts;
     }
 
+    /** Desired (pre-de-overlap) centre Y for a level tag: true price when active/moved,
+     *  else the fixed idle offset from Market (1px edge gap, extras stacked beyond). */
+    private ticketPlanDesiredY(index: 1 | 2, proj: Projector): number | null {
+        const anchor = this.anchors[index];
+        const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        if (levelY == null || !this.dragHandlesOnly) return levelY;
+        if (this.ticketPlanLevelActive(index)) return levelY;
+        const moved = index === 1 ? this.ticketPlanStopMoved : this.ticketPlanTargetMoved;
+        if (moved) return levelY;
+        const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+        if (marketY == null) return levelY;
+        const isTarget = index === 2;
+        const isLong = this.directionLabel() === 'LONG';
+        const aboveMarket = isTarget === isLong;
+        return marketY + (aboveMarket ? -TICKET_PLAN_IDLE_BUTTON_OFFSET : TICKET_PLAN_IDLE_BUTTON_OFFSET);
+    }
+
+    private ticketPlanExtraDesiredY(level: number, proj: Projector): number | null {
+        const anchor = this.anchors[3 + level];
+        const levelY = anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        if (levelY == null || !this.dragHandlesOnly) return levelY;
+        if (this.ticketPlanExtraActive(level)) return levelY;
+        const meta = this.ticketPlanExtraTargets?.[level];
+        if (meta?.moved) return levelY;
+        const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+        if (marketY == null) return levelY;
+        const isLong = this.directionLabel() === 'LONG';
+        const offset = TICKET_PLAN_IDLE_BUTTON_OFFSET + (level + 1) * (TICKET_PLAN_LEVEL_BUTTON_HEIGHT + TICKET_PLAN_IDLE_TAG_GAP);
+        return marketY + (isLong ? -offset : offset);
+    }
+
+    /** De-overlapped centre Ys for every level tag (SL, TP, extras), keyed `stop`/`target`/
+     *  `extraN`. Entry stays at Market. Only tags/minus/rings use these; dotted lines, axis
+     *  labels and USD amounts stay at the true prices. */
+    ticketPlanTagYs(proj: Projector): Map<string, number> {
+        const out = new Map<string, number>();
+        if (!this.dragHandlesOnly) return out;
+        const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+        if (marketY == null) return out;
+        const isLong = this.directionLabel() === 'LONG';
+        const placements: TicketPlanTagPlacement[] = [];
+        const add = (key: string, desiredY: number | null, active: boolean): void => {
+            if (desiredY == null) return;
+            // Edge extent measured from the painted geometry: tag height 18 (half 9, border
+            // centred on the edge) and minus-circle radius 9 for long tags.
+            const halfHeight = active
+                ? Math.max(TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2, TICKET_PLAN_MINUS_RADIUS)
+                : TICKET_PLAN_LEVEL_BUTTON_HEIGHT / 2;
+            placements.push({ key, side: desiredY >= marketY ? 1 : -1, desiredY, halfHeight });
+        };
+        add('stop', this.ticketPlanDesiredY(1, proj), this.ticketPlanLevelActive(1));
+        add('target', this.ticketPlanDesiredY(2, proj), this.ticketPlanLevelActive(2));
+        const extras = this.ticketPlanExtraTargets ?? [];
+        for (let level = 0; level < extras.length; level += 1) {
+            add(`extra${level}`, this.ticketPlanExtraDesiredY(level, proj), this.ticketPlanExtraActive(level));
+        }
+        void isLong;
+        const entryHalf = Math.max(TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2, TICKET_PLAN_MINUS_RADIUS);
+        return ticketPlanDeoverlappedYs(marketY, entryHalf, placements);
+    }
+
+    /** The screen-space y for a ticket's TP/SL tag. Until that handle is moved, keep it a
+     *  fixed pixel distance from Market; afterwards it follows the handle's actual price. */
+    ticketPlanButtonY(index: 1 | 2, proj: Projector): number | null {
+        if (!this.dragHandlesOnly) {
+            const anchor = this.anchors[index];
+            return anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        }
+        return this.ticketPlanTagYs(proj).get(index === 1 ? 'stop' : 'target') ?? this.ticketPlanDesiredY(index, proj);
+    }
+
+    /** Y for extra TP `level`'s tag: on its own price line once active/moved, else stacked
+     *  above the idle TP tag (1px gaps) so the small buttons move with Market together. */
+    ticketPlanExtraButtonY(level: number, proj: Projector): number | null {
+        if (!this.dragHandlesOnly) {
+            const anchor = this.anchors[3 + level];
+            return anchor ? proj.yOf(anchor.price, this.paneId) : null;
+        }
+        return this.ticketPlanTagYs(proj).get(`extra${level}`) ?? this.ticketPlanExtraDesiredY(level, proj);
+    }
+
+    /** Whether a level tag is shown long (ticked in the panel or dragged on the chart). */
+    ticketPlanLevelActive(index: 1 | 2): boolean {
+        return index === 1
+            ? this.ticketPlanStopActive || this.ticketPlanStopMoved
+            : this.ticketPlanTargetActive || this.ticketPlanTargetMoved;
+    }
+
+    /** Whether extra TP `level` is shown as a long amount tag. */
+    ticketPlanExtraActive(level: number): boolean {
+        const meta = this.ticketPlanExtraTargets?.[level];
+        return Boolean(meta?.active || meta?.moved);
+    }
+
+    /** Named click targets for the preview buttons. `drawing:click` carries the part to the
+     *  host (the playground ticket), which performs the preview/order action. */
+    override hitInfo(px: number, py: number, proj: Projector, _tol: number): DrawingHit | null {
+        if (!this.dragHandlesOnly) return null;
+        const handle = this.hitHandle(px, py, proj, 0);
+        let part: string | null = null;
+        if (handle === 3) part = 'ticket-cancel';
+        else if (handle === 4) part = 'ticket-submit';
+        else if (handle === 5) part = 'ticket-stop-remove';
+        else if (handle === 6) part = 'ticket-target-remove';
+        else if (handle === 1) part = 'ticket-stop-open';
+        else if (handle === 2) part = 'ticket-target-open';
+        else if (handle >= 200) part = `ticket-target${handle - 199}-open`;
+        else if (handle >= 100) part = `ticket-target${handle - 99}-remove`;
+        else if (handle >= 3) part = `ticket-target${handle - 1}-open`;
+        return part ? { part, cursor: 'pointer' } : null;
+    }
+
+    /** The chart buttons are host actions, not drawing edits: claiming the click here would
+     *  serialize an unchanged drawing. Return false and let `drawing:click` carry the part;
+     *  UserDrawingController then suppresses its settings popup for these ticket parts. */
+    override onClick(_part: string | null): boolean {
+        return false;
+    }
+
     hitHandle(px: number, py: number, proj: Projector, tol: number): number {
+        if (this.dragHandlesOnly) {
+            const layout = ticketPlanRowLayout(proj.width);
+            const marketY = proj.yOf(this.priceLinePrice ?? this.entryPrice, this.paneId);
+            // Entry minus circle cancels the preview order (handle 3); entry Buy/Sell button places it (handle 4).
+            if (marketY != null) {
+                const dy = py - marketY;
+                if (Math.hypot(px - layout.minusX, dy) <= TICKET_PLAN_MINUS_RADIUS + 2) return 3;
+                if (px >= layout.buttonX && px <= layout.buttonX + TICKET_PLAN_SIDE_BUTTON_WIDTH
+                    && py >= marketY - TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2 && py <= marketY + TICKET_PLAN_ENTRY_BADGE_HEIGHT / 2) return 4;
+            }
+            for (const index of [1, 2] as const) {
+                const y = this.ticketPlanButtonY(index, proj);
+                if (y == null) continue;
+                const rect = ticketPlanTagRect(layout, y, proj.height, this.ticketPlanLevelActive(index));
+                if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return index;
+                // Long-tag minus circle shares the entry row's minus column (5 = SL, 6 = TP).
+                if (this.ticketPlanLevelActive(index)) {
+                    if (Math.hypot(px - layout.minusX, py - (rect.top + rect.height / 2)) <= TICKET_PLAN_MINUS_RADIUS + 2) return index === 1 ? 5 : 6;
+                }
+            }
+            const extras = this.ticketPlanExtraTargets ?? [];
+            for (let level = 0; level < extras.length; level += 1) {
+                const y = this.ticketPlanExtraButtonY(level, proj);
+                if (y == null) continue;
+                const active = this.ticketPlanExtraActive(level);
+                const rect = ticketPlanTagRect(layout, y, proj.height, active);
+                if (px >= rect.x && px <= rect.x + rect.width && py >= rect.top && py <= rect.top + rect.height) return active ? 3 + level : 200 + level;
+                if (active && Math.hypot(px - layout.minusX, py - (rect.top + rect.height / 2)) <= TICKET_PLAN_MINUS_RADIUS + 2) return 100 + level;
+            }
+        }
         return handleAt(px, py, this.handlePoints(proj), tol + 3);
     }
 
@@ -505,7 +843,7 @@ export class PositionTool extends Drawing {
     }
 
     priceRange(): { min: number; max: number } | null {
-        const r = this.resolved();
+        const r = this.resolvedAll();
         if (!r) return null;
         const ps = r.map((a) => a.price);
         return { min: Math.min(...ps), max: Math.max(...ps) };
@@ -550,6 +888,19 @@ export class PositionTool extends Drawing {
             profitColor: this.profitColor,
             lossColor: this.lossColor,
             showProgress: this.showProgress,
+            ...(this.dragHandlesOnly ? {
+                dragHandlesOnly: true,
+                ticketPlanStopMoved: this.ticketPlanStopMoved,
+                ticketPlanTargetMoved: this.ticketPlanTargetMoved,
+                ticketPlanStopActive: this.ticketPlanStopActive,
+                ticketPlanTargetActive: this.ticketPlanTargetActive,
+                ticketPlanStopInvalid: this.ticketPlanStopInvalid,
+                ticketPlanTargetInvalid: this.ticketPlanTargetInvalid,
+                ...(this.ticketPlanExtraTargets && this.ticketPlanExtraTargets.length > 0 ? { ticketPlanExtraTargets: this.ticketPlanExtraTargets.map((m) => ({ moved: m.moved, active: m.active, invalid: m.invalid, ...(m.fraction !== undefined ? { fraction: m.fraction } : {}) })) } : {}),
+                ...(this.ticketPlanOrderTypeLabel !== undefined ? { ticketPlanOrderTypeLabel: this.ticketPlanOrderTypeLabel } : {}),
+            } : {}),
+            ...(this.priceLinePrice !== undefined ? { priceLinePrice: this.priceLinePrice } : {}),
+            ...(this.plannedQuantity !== undefined ? { plannedQuantity: this.plannedQuantity } : {}),
         };
     }
 
@@ -569,6 +920,27 @@ export class PositionTool extends Drawing {
         if (typeof props.profitColor === 'string') this.profitColor = props.profitColor;
         if (typeof props.lossColor === 'string') this.lossColor = props.lossColor;
         if (typeof props.showProgress === 'boolean') this.showProgress = props.showProgress;
+        if (typeof props.dragHandlesOnly === 'boolean') this.dragHandlesOnly = props.dragHandlesOnly;
+        if (typeof props.ticketPlanStopMoved === 'boolean') this.ticketPlanStopMoved = props.ticketPlanStopMoved;
+        if (typeof props.ticketPlanTargetMoved === 'boolean') this.ticketPlanTargetMoved = props.ticketPlanTargetMoved;
+        if (typeof props.ticketPlanStopActive === 'boolean') this.ticketPlanStopActive = props.ticketPlanStopActive;
+        if (typeof props.ticketPlanTargetActive === 'boolean') this.ticketPlanTargetActive = props.ticketPlanTargetActive;
+        if (typeof props.ticketPlanStopInvalid === 'boolean') this.ticketPlanStopInvalid = props.ticketPlanStopInvalid;
+        if (typeof props.ticketPlanTargetInvalid === 'boolean') this.ticketPlanTargetInvalid = props.ticketPlanTargetInvalid;
+        if (typeof props.ticketPlanOrderTypeLabel === 'string') this.ticketPlanOrderTypeLabel = props.ticketPlanOrderTypeLabel;
+        if (Array.isArray(props.ticketPlanExtraTargets)) {
+            this.ticketPlanExtraTargets = props.ticketPlanExtraTargets.map((raw) => {
+                const m = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+                return {
+                    moved: m.moved === true,
+                    active: m.active === true,
+                    invalid: m.invalid === true,
+                    ...(typeof m.fraction === 'number' && Number.isFinite(m.fraction) && m.fraction > 0 ? { fraction: m.fraction } : {}),
+                };
+            });
+        }
+        if (typeof props.priceLinePrice === 'number' && Number.isFinite(props.priceLinePrice)) this.priceLinePrice = props.priceLinePrice;
+        if (typeof props.plannedQuantity === 'number' && Number.isFinite(props.plannedQuantity) && props.plannedQuantity > 0) this.plannedQuantity = props.plannedQuantity;
     }
 }
 

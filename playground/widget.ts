@@ -22,6 +22,11 @@ import { playgroundStorage } from './persistence';
 import { SyntheticSessionProvider } from './session-provider';
 import { registerPlaygroundDrawings } from './custom-drawings';
 import { defineDrawing } from '../src/plugin';
+import { registerIctLayers } from './ict/layers';
+import { registerIctMenu } from './ict/menu';
+import { ICT7_LEARN_ICON, ICT7_LEARN_PANEL_ID, registerIct7LearnPanel } from './ict/ict7-learn-panel';
+import { registerTradeTicket } from './trade-ticket';
+import { registerReplayAction } from './replay';
 
 // Custom drawing tools written against the plugin entry: they join the drawing toolbar as
 // its last group ("Custom tools"). See custom-drawings.ts.
@@ -40,12 +45,28 @@ const storage = playgroundStorage();
 const sessionProvider = new SyntheticSessionProvider();
 (window as unknown as { sessionProvider: SyntheticSessionProvider }).sessionProvider = sessionProvider;
 
-const ws = new VelaWorkspace('#chart', {
-    layout: false, // SINGLE-CHART mode: one cell, no layout picker, no sync switches
+// Register the chart-scoped ICT menu and renderer channels before the workspace mounts.
+registerIctLayers();
+registerIctMenu();
+registerIct7LearnPanel();
+registerTradeTicket();
+registerReplayAction();
+
+let ws!: VelaWorkspace;
+ws = new VelaWorkspace('#chart', {
+    layout: '1', // opens as one chart; the layout picker (after ICT Layers) adds 2–8 screens
     symbol: 'BTCUSDT', // bare = first declared provider (binance); 'coinbase:BTC-USD' pins a venue
     timeframe: '60',
     live: true,
     theme: 'dark',
+    currentPriceLine: false, // The paper plan paints a short, fixed stub; keep the axis price tag.
+    sidebar: true,
+    drawingToolbarTopActions: [{
+        id: ICT7_LEARN_PANEL_ID,
+        icon: ICT7_LEARN_ICON,
+        label: 'ICT 7',
+        onClick: () => ws.context().togglePanel(ICT7_LEARN_PANEL_ID),
+    }],
     autofocus: true, // the chart IS the page — shortcuts work from the first keystroke
     persist: 'vela-widget', // → 'vela-play:vela-widget' in devtools (the page's historical key)
     storage,
@@ -55,6 +76,12 @@ const ws = new VelaWorkspace('#chart', {
     providers: { binance: () => new BinanceProvider(), synthetic: () => sessionProvider },
     engines: { demo: () => new DemoEngine() }, // swap for `pine: () => new PineWorkerEngine()` (see the header)
     defaultLanguage: 'demo', // scripts added without a `language` run on the engine above
+    // Pin ICT Layers as its own top-bar dropdown after Undo/Redo; it is not part of the
+    // built-in indicator picker or the generic actions overflow.
+    topbar: {
+        left: ['symbol', 'compare', 'timeframes', 'style', 'indicators', 'actions', 'undo-redo', 'playground.ict.layers', 'layout', 'playground.replay'],
+        right: ['actions', 'alerts', 'panels', 'screenshot', 'fullscreen'],
+    },
     // No script manifest: the indicators dialog lists the built-in catalog only. Scripts
     // reach the chart through the Code panel below (or an `indicators` manifest — see the
     // commented option further down).
@@ -68,7 +95,7 @@ const ws = new VelaWorkspace('#chart', {
     // priceStyle: 'candles',          // 'candles'|'bars'|'line'|'linemarkers'|'stepline'|'area'|'baseline'|'columns'|'heikinashi' or a registered chart-type id
     // volume: true,                   // the built-in volume columns (native indicator); false opts out
     // logScale: false,                // logarithmic price scale
-    // currentPriceLine: true,         // dashed line + axis chip at the latest price
+    // currentPriceLine: false,        // hide the native full-width line; retain the last-price axis tag
     // upColor: '#089981',             // bullish candles (default: the palette's bullish green)
     // downColor: '#f23645',           // bearish candles (default: the palette's bearish red)
     // glow: 0,                        // neon glow on line series, 0..~0.6 — WebGL2 backend only
@@ -103,6 +130,13 @@ const ws = new VelaWorkspace('#chart', {
     //                                 //  action's ID instead pins it at that spot. An explicit
     //                                 //  list is the side's complete (and frozen) contract.
 });
+
+// A restored chart document can override constructor seeds; keep the native full-width line off
+// so the paper plan's own short fixed stub is the only current-price line in this playground.
+ws.chart.renderer.set('currentPriceLine', false);
+
+// Start with the Trade panel open; its right-rail button can close or reopen it.
+ws.context().togglePanel('playground.trade-ticket', true);
 
 void ws.chart.ready().then(() => console.log('[vela-dev] chart ready'));
 

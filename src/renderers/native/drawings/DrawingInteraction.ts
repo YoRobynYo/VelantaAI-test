@@ -363,6 +363,20 @@ export class DrawingInteraction {
         this.state.moved = true;
         if (this.state.handle < 0) {
             this.dragBody(d, x, y);
+        } else if (d.type === 'position' && (this.state.handle >= 100 || (this.state.handle >= 3 && this.state.handle <= 6)) && !(this.state.handle >= 7 && this.state.handle < 100)) {
+            // Ticket-plan handles 3–6 and 100+ are chart buttons (cancel / submit / minus),
+            // not drags; extra-TP drag handles are 7+ (anchor index 3+):
+            // a press that slides off the button must not reshape the plan or emit an edit.
+            const h = this.state.handle;
+            const isButton = h >= 100 || (h >= 3 && h <= 6);
+            if (isButton) {
+                // no-op: button press that slid
+            } else {
+                const pivot = shift && (ANGLE_SNAP_TYPES.has(d.type) || d.angleSnaps()) && d.anchors.length === 2 ? d.anchors[1 - this.state.handle] : undefined;
+                const point = pivot ? this.resolveAngleSnapped(pivot, d.paneId, x, y) : this.resolve(x, y, d.paneId, mode);
+                d.dragHandle(this.state.handle, point);
+                d.constrainHandleDrag(this.state.handle);
+            }
         } else {
             // Shift on a two-point line re-locks the dragged endpoint's angle around the other one.
             const pivot = shift && (ANGLE_SNAP_TYPES.has(d.type) || d.angleSnaps()) && d.anchors.length === 2 ? d.anchors[1 - this.state.handle] : undefined;
@@ -399,13 +413,20 @@ export class DrawingInteraction {
             return;
         }
         if (this.state.kind !== 'pressed') return;
-        const { id, moved, riders, mod, clones } = this.state;
+        const { id, moved, riders, mod, clones, handle } = this.state;
         this.state = { kind: 'idle' };
         const d = this.byId(id);
         if (!moved) {
             // A click: Ctrl/Cmd toggles the drawing in/out of the selection; plain opens its settings.
             if (mod) this.deps.emit({ kind: 'select', ids: [id], additive: true });
             else this.deps.openSettings(id, x, y);
+            return;
+        }
+        // A ticket-plan chart button press that slid outside the slop changed nothing;
+        // do not emit a stale edit (which would reopen settings / restore the preview).
+        const isTicketButton = d?.type === 'position' && (handle >= 100 || (handle >= 3 && handle <= 6));
+        if (isTicketButton) {
+            this.deps.changed();
             return;
         }
         if (clones) {
@@ -583,4 +604,3 @@ function cloneAnchors(d: Drawing): DrawingPoint[] {
 function rectsIntersect(a: PxRect, b: PxRect): boolean {
     return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
 }
-

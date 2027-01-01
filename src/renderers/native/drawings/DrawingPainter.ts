@@ -1,10 +1,11 @@
 import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade } from '../../../core/drawings';
+import { TICKET_PLAN_CONTROL_SIZE, TICKET_PLAN_ENTRY_BADGE_HEIGHT, TICKET_PLAN_GRIP_WIDTH, TICKET_PLAN_MINUS_RADIUS, TICKET_PLAN_ROW_GAP, TICKET_PLAN_SIDE_BUTTON_WIDTH, ticketPlanEntryTagWidth, ticketPlanRowLayout, ticketPlanTagRect } from '../../../core/drawings/types/PositionTool';
 import { isTransparentStrokeColor } from '../../../core/drawings/style';
 import { paintShapes } from './ShapePainter';
 import { createDrawing, shapeContext, reportDrawingError, usableShapes, MAX_EMBED_DEPTH, Box, SegmentDrawing, TrendLine, FibRatios, RadialFib, FibSpiral, GannSquare, GANN_SQUARE_ARCS, DedekindTessellation, MachFigure, MeasureBox, PositionTool, PatternDrawing, CalloutBase, Callout, Comment, PriceNote, Signpost, Note, PriceLabel, ArrowMark, GlyphStamp, RegressionChannel, AnchoredVwap, FixedRangeVolumeProfile, Magnifier, PriceActionZone, Liquidity, magnifierTimeframeLabel, lineSegmentIntersection, effectiveFillColor, VALID_FILL, INVALID_FILL, DEFAULT_DRAWING_COLOR } from '../../../core/drawings';
 import type { VelaTheme } from '../../../core/options';
 import { contrastColor, dashPattern, extendEndpoints, namedFontSize, labelLineHeight, TEXT_FRAME_INSET, TEXT_FRAME_RISE, uprightLineAngle } from '../../shared/drawing-geometry';
-import { BEARISH, BULLISH, NEUTRAL, SLATE, SLATE_DEEP } from '../../../core/palette';
+import { ACCENT, BEARISH, BULLISH, NEUTRAL, SLATE, SLATE_DEEP } from '../../../core/palette';
 import { toHex6, withAlpha } from '../../../core/color';
 import { barTransformFor } from '../../../core/price-styles/BarTransform';
 import type { OHLCV } from '../../../core/model/ohlcv';
@@ -22,6 +23,14 @@ const TEXT = {
     notLower: msg('drawing.magnifier.notLower', "Pick a timeframe lower than the chart's"),
     noSource: msg('drawing.magnifier.noSource', 'No data source'),
     infoLine: msg('drawing.infoline.measure', '{change} ({percent}%)  {count, plural, one {{bars} bar} other {{bars} bars}}'),
+    ticketPlanBuyMarket: msg('drawing.position.ticketPlanBuyMarket', 'BUY · MARKET'),
+    ticketPlanSellMarket: msg('drawing.position.ticketPlanSellMarket', 'SELL · MARKET'),
+    ticketPlanBuy: msg('drawing.position.ticketPlanBuy', 'Buy'),
+    ticketPlanSell: msg('drawing.position.ticketPlanSell', 'Sell'),
+    ticketPlanMarketPrice: msg('drawing.position.ticketPlanMarketPrice', 'Market {price}'),
+    ticketPlanStopPrice: msg('drawing.position.ticketPlanStopPrice', 'SL {price}'),
+    ticketPlanTargetPrice: msg('drawing.position.ticketPlanTargetPrice', 'TP {price}'),
+    ticketPlanTarget2Price: msg('drawing.position.ticketPlanTarget2Price', 'TP2 {price}'),
 };
 
 const HANDLE_RADIUS = 4.5; // px radius of the round drag handles
@@ -34,6 +43,13 @@ const GHOST_ALPHA = 0.7;
  *  they keep a fixed dark plate instead of a themed surface. */
 const BADGE_FILL = SLATE_DEEP;
 const BADGE_STROKE = SLATE;
+const TICKET_PLAN_SELL_COLOR = BEARISH;
+/** Preview tags are near-black plates (TradingView reference), darker than the info badges. */
+const TICKET_PLAN_TAG_FILL = '#111318'; // palette-exempt: TradingView preview tag fill
+const TICKET_PLAN_TP_EDGE = '#5fd4a8'; // palette-exempt: TradingView preview tag edge
+const TICKET_PLAN_SL_EDGE = '#ffb35c'; // palette-exempt: TradingView preview tag edge
+const TICKET_PLAN_GHOST_EDGE = '#6b7280'; // palette-exempt: grey idle preview tag
+const TICKET_PLAN_GHOST_TEXT = '#9aa3b2'; // palette-exempt: grey idle preview tag text
 /** The frame a text label wears when it's the target: firm once clicked, a hint under the cursor.
  *  (Its box is the shared TEXT_FRAME inset/rise, so it coincides with the inline editor's border.) */
 const TEXT_FRAME_ALPHA = { selected: 0.3, hovered: 0.12 };
@@ -199,7 +215,10 @@ export class DrawingPainter {
         if (highlightIds.size === 0) return;
         for (const d of drawings) {
             if (d.visible && highlightIds.has(d.id)) {
-                this.paintClipped(ctx, d, proj, () => this.paintHandles(ctx, d.handlePoints(proj)));
+                this.paintClipped(ctx, d, proj, () => {
+                    if (d instanceof PositionTool) this.paintPositionHandles(ctx, d, proj);
+                    else this.paintHandles(ctx, d.handlePoints(proj));
+                });
             }
         }
     }
@@ -413,10 +432,15 @@ export class DrawingPainter {
         ctx.textBaseline = 'middle';
         ctx.setLineDash([]);
         for (const d of drawings) {
-            if (!d.visible || typeof d.shapes !== 'function') continue;
+            if (!d.visible) continue;
             // A pane that is gone or hidden shows none of its drawings, tags included.
             const rect = proj.paneRect ? proj.paneRect(d.paneId) : undefined;
             if (rect === null || (rect && rect.height <= 0)) continue;
+            if (d instanceof PositionTool && d.dragHandlesOnly) {
+                this.paintTicketPlanAxisTags(ctx, d, proj, rect);
+                continue;
+            }
+            if (typeof d.shapes !== 'function') continue;
             for (const s of this.shapesOf(d, proj, theme)) {
                 if (s.kind !== 'tag') continue;
                 const bg = s.color ?? d.style.lineColor;
@@ -436,14 +460,81 @@ export class DrawingPainter {
         this.targets = {};
     }
 
-    private axisChip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center'): void {
+    private axisChip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center', chipHeight: number = AXIS_CHIP_H): void {
         const w = ctx.measureText(text).width + 8;
         const rx = align === 'left' ? x : x - w / 2;
         ctx.fillStyle = bg;
-        ctx.fillRect(rx, y, w, AXIS_CHIP_H);
+        ctx.fillRect(rx, y, w, chipHeight);
         ctx.fillStyle = contrastColor(bg);
         ctx.textAlign = 'center';
-        ctx.fillText(text, rx + w / 2, y + AXIS_CHIP_H / 2 + 1);
+        ctx.fillText(text, rx + w / 2, y + chipHeight / 2 + 1);
+    }
+
+    private paintTicketPlanAxisTags(
+        ctx: CanvasRenderingContext2D,
+        d: PositionTool,
+        proj: Projector,
+        rect: { top: number; height: number } | null | undefined,
+    ): void {
+        const inRect = (y: number): boolean => !rect || (y >= rect.top && y <= rect.top + rect.height);
+        const marketPrice = d.priceLinePrice ?? d.entryPrice;
+        const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
+        // Entry filled; active TP/SL dark with a coloured border (demo axisLabels()).
+        // Labels are pushed apart so they never overlap when levels sit close to entry.
+        const entries: Array<{ price: number; color: string; text: string; solid: boolean }> = [
+            { price: marketPrice, color: marketColor, text: this.t(TEXT.ticketPlanMarketPrice, { price: this.priceTag(marketPrice) }), solid: true },
+        ];
+        if (d.ticketPlanLevelActive(1)) entries.push({ price: d.stopPrice, color: d.lossColor, text: this.t(TEXT.ticketPlanStopPrice, { price: this.priceTag(d.stopPrice) }), solid: false });
+        if (d.ticketPlanLevelActive(2)) entries.push({ price: d.targetPrice, color: d.profitColor, text: this.t(TEXT.ticketPlanTargetPrice, { price: this.priceTag(d.targetPrice) }), solid: false });
+        const extraCount = d.ticketPlanExtraTargets?.length ?? 0;
+        for (let level = 0; level < extraCount; level += 1) {
+            if (!d.ticketPlanExtraActive(level)) continue;
+            const label = level === 0 ? this.t(TEXT.ticketPlanTarget2Price, { price: this.priceTag(d.extraTargetPrice(level)) }) : `TP${level + 2} ${this.priceTag(d.extraTargetPrice(level))}`;
+            entries.push({ price: d.extraTargetPrice(level), color: d.profitColor, text: label, solid: false });
+        }
+        const placed: Array<{ y: number; color: string; text: string; solid: boolean }> = [];
+        for (const e of [...entries].sort((a, b) => b.price - a.price)) {
+            const rawY = proj.yOf(e.price, d.paneId);
+            if (rawY == null || !inRect(rawY)) continue;
+            let y = rawY;
+            for (const other of placed) {
+                if (Math.abs(y - other.y) < TICKET_PLAN_ENTRY_BADGE_HEIGHT + 2) y = other.y + Math.sign(y - other.y || 1) * (TICKET_PLAN_ENTRY_BADGE_HEIGHT + 2);
+            }
+            placed.push({ y, color: e.color, text: e.text, solid: e.solid });
+        }
+        for (const e of placed) {
+            const h = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
+            ctx.save();
+            ctx.font = '11px sans-serif';
+            const w = ctx.measureText(e.text).width + 12;
+            ctx.beginPath();
+            ctx.beginPath();
+            ctx.moveTo(proj.width + 1, e.y - h / 2);
+            ctx.lineTo(proj.width + 1 + w, e.y - h / 2);
+            ctx.lineTo(proj.width + 1 + w, e.y + h / 2);
+            ctx.lineTo(proj.width + 1, e.y + h / 2);
+            ctx.closePath();
+            if (e.solid) {
+                ctx.fillStyle = e.color;
+                ctx.fill();
+            } else {
+                ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+                ctx.fill();
+                ctx.strokeStyle = e.color;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+            ctx.fillStyle = e.solid ? contrastColor(e.color) : e.color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(e.text, proj.width + 1 + w / 2, e.y + 1);
+            ctx.restore();
+        }
+        // Level tags (small grey idle tags, or long amount tags once active).
+        this.paintTicketPlanLevelButton(ctx, d, 1, proj);
+        this.paintTicketPlanLevelButton(ctx, d, 2, proj);
+        const extraCount2 = d.ticketPlanExtraTargets?.length ?? 0;
+        for (let level = 0; level < extraCount2; level += 1) this.paintTicketPlanExtraButton(ctx, d, level, proj);
     }
 
     /** A hovered part's tip: a small plate beside the pointer, kept inside the plot. */
@@ -1120,6 +1211,30 @@ export class DrawingPainter {
         const L = d.layout(proj);
         if (!L) return;
         const { x1, x2, ey, sy, ty } = L;
+        if (d.dragHandlesOnly) {
+            const fillLeft = Math.max(x1, proj.width * 0.64);
+            const zone = (yA: number, yB: number, color: string): void => {
+                ctx.save();
+                ctx.globalAlpha = 0.13 * ctx.globalAlpha;
+                ctx.fillStyle = color;
+                ctx.fillRect(fillLeft, Math.min(yA, yB), Math.max(0, proj.width - fillLeft), Math.abs(yB - yA));
+                ctx.restore();
+            };
+            if (d.ticketPlanLevelActive(2)) zone(ey, ty, d.profitColor);
+            if (d.ticketPlanLevelActive(1)) zone(ey, sy, d.lossColor);
+            const priceY = proj.yOf(d.priceLinePrice ?? d.entryPrice, d.paneId);
+            const points = d.handlePoints(proj);
+            if (points.length >= 3) {
+                const marketY = proj.yOf(d.priceLinePrice ?? d.entryPrice, d.paneId);
+                this.paintTicketPlanGuides(ctx, d, proj, points, marketY);
+            }
+            if (priceY != null) this.paintTicketPlanEntryRow(ctx, d, priceY, proj);
+            if (points.length >= 3) {
+                const marketY = proj.yOf(d.priceLinePrice ?? d.entryPrice, d.paneId);
+                this.paintTicketPlanNodes(ctx, points, marketY, d, proj);
+            }
+            return;
+        }
         const w = x2 - x1;
         const zone = (yA: number, yB: number, color: string): void => {
             ctx.save();
@@ -1177,7 +1292,10 @@ export class DrawingPainter {
                 ctx.restore();
             }
         }
-        if (!d.showText) return;
+        if (!d.showText) {
+            this.paintPositionBadges(ctx, d.handlePoints(proj), d);
+            return;
+        }
         const fs = namedFontSize(d.text?.size ?? 'normal');
         ctx.fillStyle = d.text?.color ?? theme.textColor;
         ctx.textAlign = 'center';
@@ -1194,6 +1312,298 @@ export class DrawingPainter {
         if (d.showStopLabel) ctx.fillText(d.stopLabel(this.i18n), cx, (ey + sy) / 2);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
+        this.paintPositionBadges(ctx, d.handlePoints(proj), d);
+    }
+
+    /** Entry preview row: minus circle | filled Buy/Sell pill | dark "units | Market" pointed tag. */
+    private paintTicketPlanEntryRow(ctx: CanvasRenderingContext2D, d: PositionTool, priceY: number, proj: Projector): void {
+        const layout = ticketPlanRowLayout(proj.width);
+        const height = TICKET_PLAN_ENTRY_BADGE_HEIGHT;
+        const y = Math.max(2, Math.min(priceY - height / 2, proj.height - height - 2));
+        const cy = y + height / 2;
+        const long = d.directionLabel() === 'LONG';
+        const color = long ? ACCENT : TICKET_PLAN_SELL_COLOR;
+        ctx.save();
+        // minus circle (cancels the preview order)
+        ctx.beginPath();
+        ctx.arc(layout.minusX, cy, TICKET_PLAN_MINUS_RADIUS, 0, Math.PI * 2);
+        ctx.fillStyle = BADGE_FILL;
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(layout.minusX - 5, cy);
+        ctx.lineTo(layout.minusX + 5, cy);
+        ctx.stroke();
+        // filled Buy/Sell pill button
+        ctx.beginPath();
+        roundRect(ctx, layout.buttonX, y, TICKET_PLAN_SIDE_BUTTON_WIDTH, height, height / 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = contrastColor(color);
+        ctx.font = '500 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.t(long ? TEXT.ticketPlanBuy : TEXT.ticketPlanSell), layout.buttonX + TICKET_PLAN_SIDE_BUTTON_WIDTH / 2, cy);
+        ctx.restore();
+        // separate dark pointed tag: "units | Market" (or Limit / Stop)
+        const units = d.plannedQuantity !== undefined && Number.isFinite(d.plannedQuantity) ? formatTicketQty(d.plannedQuantity) : '—';
+        const typeLabel = d.ticketPlanOrderTypeLabel ?? 'Market';
+        const tagText = `${units} | ${typeLabel}`;
+        const tagWidth = Math.max(0, layout.tagRight - layout.tagX);
+        ctx.save();
+        ticketPlanTagPath(ctx, layout.tagX, y, tagWidth, height);
+        ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.font = '500 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.fillText(tagText, layout.tagX + (tagWidth - 5) / 2, cy);
+        ctx.restore();
+    }
+
+    private paintTicketPlanGuides(
+        ctx: CanvasRenderingContext2D,
+        d: PositionTool,
+        proj: Projector,
+        points: ReadonlyArray<readonly [number, number]>,
+        marketY: number | null,
+    ): void {
+        if (points.length < 3) return;
+        const level = (y: number, color: string): void => {
+            ctx.save();
+            ctx.globalAlpha *= 0.64;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 4]);
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(proj.width, y);
+            ctx.stroke();
+            ctx.restore();
+        };
+        if (d.ticketPlanLevelActive(1)) level(points[1]![1], d.lossColor);
+        if (d.ticketPlanLevelActive(2)) level(points[2]![1], d.profitColor);
+        const extraCount = d.ticketPlanExtraTargets?.length ?? 0;
+        for (let lvl = 0; lvl < extraCount; lvl += 1) {
+            if (d.ticketPlanExtraActive(lvl) && points[3 + lvl]) level(points[3 + lvl]![1], d.profitColor);
+        }
+        if (marketY == null) return;
+        const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
+        level(marketY, marketColor);
+        // Vertical line joins the rings. Rings/tags are pushed apart when zoomed out, so the
+        // spine uses the de-overlapped tag Ys; the dotted lines above stay at true prices.
+        const tagYs = d.ticketPlanTagYs(proj);
+        const ys = [marketY];
+        const stopY = tagYs.get('stop');
+        if (d.ticketPlanLevelActive(1) && stopY !== undefined) ys.push(stopY);
+        const targetY = tagYs.get('target');
+        if (d.ticketPlanLevelActive(2) && targetY !== undefined) ys.push(targetY);
+        for (let lvl = 0; lvl < extraCount; lvl += 1) {
+            const extraY = tagYs.get(`extra${lvl}`);
+            if (d.ticketPlanExtraActive(lvl) && extraY !== undefined) ys.push(extraY);
+        }
+        if (ys.length < 2) return;
+        const x = ticketPlanRowLayout(proj.width).spineX;
+        ctx.save();
+        ctx.strokeStyle = marketColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x, Math.min(...ys));
+        ctx.lineTo(x, Math.max(...ys));
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    /** Grip plate (drag dots) at the left inside a TP/SL tag. */
+    private paintTicketPlanGrip(ctx: CanvasRenderingContext2D, x: number, cy: number, color: string): void {
+        ctx.save();
+        ctx.fillStyle = color;
+        for (const dx of [0, 5]) {
+            for (const dy of [-4, 0, 4]) {
+                ctx.beginPath();
+                ctx.arc(x + dx, cy + dy, 1.1, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    /** Circle-minus button painted left of a long tag (or of the entry pill). */
+    private paintTicketPlanMinus(ctx: CanvasRenderingContext2D, x: number, cy: number, color: string): void {
+        ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, cy, TICKET_PLAN_MINUS_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, cy);
+    ctx.lineTo(x + 5, cy);
+    ctx.stroke();
+    ctx.restore();
+}
+
+/** Small grey idle TP/SL tag, or the long amount tag when ticked/dragged. */
+private paintTicketPlanLevelButton(ctx: CanvasRenderingContext2D, d: PositionTool, index: 1 | 2, proj: Projector): void {
+    const layout = ticketPlanRowLayout(proj.width);
+    const y = d.ticketPlanButtonY(index, proj);
+    if (y == null) return;
+    const active = d.ticketPlanLevelActive(index);
+    const rect = ticketPlanTagRect(layout, y, proj.height, active);
+    const cy = rect.top + rect.height / 2;
+    const isTarget = index === 2;
+    ctx.save();
+    if (!active) {
+        ticketPlanTagPath(ctx, rect.x, rect.top, rect.width, rect.height);
+        ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+        ctx.fill();
+        ctx.strokeStyle = TICKET_PLAN_GHOST_EDGE;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        this.paintTicketPlanGrip(ctx, rect.x + 7, cy, TICKET_PLAN_GHOST_TEXT);
+        ctx.fillStyle = TICKET_PLAN_GHOST_TEXT;
+        ctx.font = '500 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isTarget ? 'TP' : 'SL', rect.x + TICKET_PLAN_GRIP_WIDTH + (rect.width - TICKET_PLAN_GRIP_WIDTH) / 2, cy);
+        ctx.restore();
+        return;
+    }
+    const edge = isTarget ? TICKET_PLAN_TP_EDGE : TICKET_PLAN_SL_EDGE;
+    const textColor = isTarget ? d.profitColor : d.lossColor;
+    // Minus circle in the shared left column, aligned with the entry row's minus.
+    this.paintTicketPlanMinus(ctx, layout.minusX, cy, edge);
+    ticketPlanTagPath(ctx, rect.x, rect.top, rect.width, rect.height);
+    ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    this.paintTicketPlanGrip(ctx, rect.x + 8, cy, textColor);
+    const qty = d.plannedQuantity !== undefined && Number.isFinite(d.plannedQuantity) ? formatTicketQty(d.plannedQuantity) : '—';
+    const pnl = ticketPlanLevelPnl(d, index);
+    const amount = pnl == null ? '— USD' : `${pnl >= 0 ? '+' : '−'}${formatTicketMoney(Math.abs(pnl))} USD`;
+    ctx.font = '500 10px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'left';
+    const textX = rect.x + TICKET_PLAN_GRIP_WIDTH + 8;
+    ctx.fillText(qty, textX, cy);
+    const qtyW = ctx.measureText(qty).width;
+    ctx.fillStyle = TICKET_PLAN_GHOST_TEXT;
+    ctx.fillText('|', textX + qtyW + 6, cy);
+    const sepW = ctx.measureText('|').width;
+    ctx.fillStyle = textColor;
+    ctx.fillText(amount, textX + qtyW + 6 + sepW + 6, cy);
+    ctx.restore();
+}
+
+/** Extra take-profit tag (TP2, TP3…): styled exactly like the main TP row. */
+private paintTicketPlanExtraButton(ctx: CanvasRenderingContext2D, d: PositionTool, level: number, proj: Projector): void {
+    const layout = ticketPlanRowLayout(proj.width);
+    const y = d.ticketPlanExtraButtonY(level, proj);
+    if (y == null) return;
+    const active = d.ticketPlanExtraActive(level);
+    const rect = ticketPlanTagRect(layout, y, proj.height, active);
+    const cy = rect.top + rect.height / 2;
+    const name = `TP${level + 2}`;
+    ctx.save();
+    if (!active) {
+        ticketPlanTagPath(ctx, rect.x, rect.top, rect.width, rect.height);
+        ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+        ctx.fill();
+        ctx.strokeStyle = TICKET_PLAN_GHOST_EDGE;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        this.paintTicketPlanGrip(ctx, rect.x + 7, cy, TICKET_PLAN_GHOST_TEXT);
+        ctx.fillStyle = TICKET_PLAN_GHOST_TEXT;
+        ctx.font = '500 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(name, rect.x + TICKET_PLAN_GRIP_WIDTH + (rect.width - TICKET_PLAN_GRIP_WIDTH) / 2, cy);
+        ctx.restore();
+        return;
+    }
+    const edge = TICKET_PLAN_TP_EDGE;
+    const textColor = d.profitColor;
+    this.paintTicketPlanMinus(ctx, layout.minusX, cy, edge);
+    ticketPlanTagPath(ctx, rect.x, rect.top, rect.width, rect.height);
+    ctx.fillStyle = TICKET_PLAN_TAG_FILL;
+    ctx.fill();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    this.paintTicketPlanGrip(ctx, rect.x + 8, cy, textColor);
+    const fraction = d.extraTargetFraction(level);
+    const qtyValue = d.plannedQuantity !== undefined && Number.isFinite(d.plannedQuantity)
+        ? d.plannedQuantity * (fraction ?? 1)
+        : undefined;
+    const qty = qtyValue !== undefined ? formatTicketQty(qtyValue) : '—';
+    const pnl = ticketPlanExtraPnl(d, level);
+    const amount = pnl == null ? '— USD' : `${pnl >= 0 ? '+' : '−'}${formatTicketMoney(Math.abs(pnl))} USD`;
+    ctx.font = '500 10px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'left';
+    const textX = rect.x + TICKET_PLAN_GRIP_WIDTH + 8;
+    ctx.fillText(qty, textX, cy);
+    const qtyW = ctx.measureText(qty).width;
+    ctx.fillStyle = TICKET_PLAN_GHOST_TEXT;
+    ctx.fillText('|', textX + qtyW + 6, cy);
+    const sepW = ctx.measureText('|').width;
+    ctx.fillStyle = textColor;
+    ctx.fillText(amount, textX + qtyW + 6 + sepW + 6, cy);
+    ctx.restore();
+}
+
+    private paintTicketPlanNodes(
+        ctx: CanvasRenderingContext2D,
+        points: ReadonlyArray<readonly [number, number]>,
+        marketY: number | null,
+        d: PositionTool,
+        proj: Projector,
+    ): void {
+        if (points.length < 3 || marketY == null) return;
+        const node = (point: readonly [number, number], color: string, hollow = false): void => {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(point[0], point[1], TICKET_PLAN_CONTROL_SIZE / 2, 0, Math.PI * 2);
+            ctx.fillStyle = hollow ? TICKET_PLAN_TAG_FILL : color;
+            ctx.fill();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+        };
+        const marketColor = d.directionLabel() === 'LONG' ? ACCENT : TICKET_PLAN_SELL_COLOR;
+        const x = ticketPlanRowLayout(proj.width).spineX;
+        // Rings move with their tags (pushed apart when zoomed out); dotted lines stay true.
+        const tagYs = d.ticketPlanTagYs(proj);
+        const targetY = tagYs.get('target');
+        if (d.ticketPlanLevelActive(2) && targetY !== undefined) node([x, targetY], d.profitColor);
+        const extraCount = d.ticketPlanExtraTargets?.length ?? 0;
+        for (let level = 0; level < extraCount; level += 1) {
+            const extraY = tagYs.get(`extra${level}`);
+            if (d.ticketPlanExtraActive(level) && extraY !== undefined) node([x, extraY], d.profitColor);
+        }
+        node([x, marketY], marketColor, true);
+        const stopY = tagYs.get('stop');
+        if (d.ticketPlanLevelActive(1) && stopY !== undefined) node([x, stopY], d.lossColor);
     }
 
     /** Pixel geometry of a filled position's progress: the fill bar's x (`fx`), the newest or
@@ -2163,6 +2573,46 @@ export class DrawingPainter {
         ctx.setLineDash(dashPattern(style.lineStyle, style.lineWidth));
     }
 
+    private paintPositionHandles(ctx: CanvasRenderingContext2D, d: PositionTool, proj: Projector): void {
+        const points = d.handlePoints(proj);
+        if (points.length === 0) return;
+        if (d.dragHandlesOnly) {
+            const marketY = proj.yOf(d.priceLinePrice ?? d.entryPrice, d.paneId);
+            this.paintTicketPlanNodes(ctx, points, marketY, d, proj);
+            return;
+        }
+        this.paintHandles(ctx, points.slice(0, 1));
+        this.paintPositionBadges(ctx, points, d);
+    }
+
+    private paintPositionBadges(
+        ctx: CanvasRenderingContext2D,
+        points: ReadonlyArray<readonly [number, number]>,
+        d: PositionTool,
+    ): void {
+        if (points.length < 3) return;
+        const badge = (point: readonly [number, number], sign: '−' | '+', color: string): void => {
+            const [x, y] = point;
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(x, y, 7, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.strokeStyle = contrastColor(color);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = contrastColor(color);
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(sign, x, y);
+            ctx.restore();
+        };
+        badge(points[1]!, '−', d.lossColor);
+        badge(points[2]!, '+', d.profitColor);
+    }
+
     /** Round selection/placement handles — blue ring + gray fill (shared chrome, not the
      *  drawing's line color). */
     paintHandles(ctx: CanvasRenderingContext2D, points: ReadonlyArray<readonly [number, number]>): void {
@@ -2177,6 +2627,56 @@ export class DrawingPainter {
             ctx.stroke();
         }
     }
+}
+
+/** Compact units string for preview tags (demo units().toFixed(3) style). */
+function formatTicketQty(n: number): string {
+    if (!Number.isFinite(n)) return '—';
+    return n.toFixed(3);
+}
+
+/** Compact USD amount without forced trailing zeros beyond cents. */
+function formatTicketMoney(n: number): string {
+    if (!Number.isFinite(n)) return '0';
+    const rounded = Math.round(n * 100) / 100;
+    const int = Math.trunc(rounded);
+    const grouped = Math.abs(int).toLocaleString('en-US');
+    const cents = Math.round((Math.abs(rounded) - Math.abs(int)) * 100);
+    return cents === 0 ? grouped : `${grouped}.${String(cents).padStart(2, '0')}`;
+}
+
+/** Signed preview P/L at a level: qty × direction × (level − entry). Null without a quantity. */
+function ticketPlanLevelPnl(d: PositionTool, index: 1 | 2): number | null {
+    const qty = d.plannedQuantity;
+    if (qty === undefined || !Number.isFinite(qty)) return null;
+    const entry = d.entryPrice;
+    const level = index === 1 ? d.stopPrice : d.targetPrice;
+    const sign = d.directionLabel() === 'LONG' ? 1 : -1;
+    return sign * (level - entry) * qty;
+}
+
+/** Signed preview P/L for an extra TP: only that level's share of the quantity. */
+function ticketPlanExtraPnl(d: PositionTool, level: number): number | null {
+    const qty = d.plannedQuantity;
+    if (qty === undefined || !Number.isFinite(qty)) return null;
+    const fraction = d.extraTargetFraction(level) ?? 1;
+    const sign = d.directionLabel() === 'LONG' ? 1 : -1;
+    return sign * (d.extraTargetPrice(level) - d.entryPrice) * qty * fraction;
+}
+
+/** A compact outlined trade tag: clipped left corners and the pointed right edge used in the references. */
+function ticketPlanTagPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+    const corner = Math.min(3, h / 4);
+    const point = Math.min(5, w / 5);
+    ctx.beginPath();
+    ctx.moveTo(x, y + corner);
+    ctx.lineTo(x, y + h - corner);
+    ctx.lineTo(x + corner, y + h);
+    ctx.lineTo(x + w - point, y + h);
+    ctx.lineTo(x + w, y + h / 2);
+    ctx.lineTo(x + w - point, y);
+    ctx.lineTo(x + corner, y);
+    ctx.closePath();
 }
 
 /** Begin a rounded-rectangle path (arcTo-based, no `ctx.roundRect` dependency). */

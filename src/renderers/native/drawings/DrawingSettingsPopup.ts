@@ -351,7 +351,7 @@ export class DrawingSettingsPopup {
         const multi = drawings.length > 1;
         const schema = drawing.schema();
         const paths = sharedPaths(drawings);
-        const common = <T>(read: (d: Drawing) => T): T | Mixed => commonValue(drawings, read);
+        const common = <T,>(read: (d: Drawing) => T): T | Mixed => commonValue(drawings, read);
         const every = (pred: (d: Drawing) => boolean): boolean => drawings.every(pred);
         /** A color swatch over the drawings: shared color, or striped with the colors in use. */
         const swatch = (tip: string, glyph: string, read: (d: Drawing) => string, path: string): HTMLButtonElement =>
@@ -1428,4 +1428,3 @@ function capitalize(s: string): string {
 function sized(svg: string, size: number = ICON): string {
     return svg.replace('<svg ', `<svg width="${size}" height="${size}" `);
 }
-

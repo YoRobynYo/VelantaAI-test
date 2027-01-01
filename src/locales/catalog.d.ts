@@ -421,6 +421,7 @@ export interface VelaCoreMessageCatalog {
     'drawing.position.lossSize': string;
     'drawing.position.option.long': string;
     'drawing.position.option.short': string;
+    'drawing.position.placementHint': string;
     'drawing.position.profitColor': string;
     'drawing.position.quantity': string;
     'drawing.position.riskPercent': string;
@@ -442,6 +443,14 @@ export interface VelaCoreMessageCatalog {
     'drawing.position.targetPrice': string;
     'drawing.position.textColor': string;
     'drawing.position.textSize': string;
+    'drawing.position.ticketPlanBuy': string;
+    'drawing.position.ticketPlanBuyMarket': string;
+    'drawing.position.ticketPlanMarketPrice': string;
+    'drawing.position.ticketPlanSell': string;
+    'drawing.position.ticketPlanSellMarket': string;
+    'drawing.position.ticketPlanStopPrice': string;
+    'drawing.position.ticketPlanTarget2Price': string;
+    'drawing.position.ticketPlanTargetPrice': string;
     'drawing.position.unit.points': string;
     'drawing.position.unit.price': string;
     'drawing.pricelabel.label': string;
@@ -2651,6 +2660,7 @@ export interface VelaCoreMessageCatalog {
     'workspace.keys.zoomIn': string;
     'workspace.keys.zoomOut': string;
     'workspace.layout.grid': string;
+    'workspace.layout.grid3': string;
     'workspace.layout.grid4': string;
     'workspace.layout.grid8': string;
     'workspace.layout.sideBySide': string;

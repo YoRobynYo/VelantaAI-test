@@ -1,13 +1,14 @@
-// Layout picker — the topbar's LAYOUT dropdown. A bounded 4×4 grid canvas: hover
-// previews the full rows×cols rectangle from the top-left (the table-insert idiom);
-// a click applies it immediately. Registered layouts that are NOT expressible on the
-// canvas (bespoke plugin presets) list as labeled rows under it, and the workspace
-// SYNC switches sit beside the grid.
+// Layout picker — the topbar's LAYOUT dropdown. Four screen-count choices
+// (1, 2, 3, then 4 screens), each with its arrangement icon; a click applies it
+// immediately. Registered layouts outside those counts list as labeled rows under
+// them, and the workspace SYNC switches sit beside the choices. (More screen
+// counts can join the choice list later — the panel renders whatever the host
+// supplies.)
 //
 // The panel is a lightweight anchored popover (outside-pointerdown + Escape dismiss)
-// rather than a kit Menu: it mixes a canvas and switch rows, which is beyond the menu
-// machine's item model. The host element provides the theme tokens (the panel portals
-// inside it, same as the menu positioner).
+// rather than a kit Menu: it mixes choice rows and switch rows, which is beyond the
+// menu machine's item model. The host element provides the theme tokens (the panel
+// portals inside it, same as the menu positioner).
 import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageLike, Translator } from '../core/i18n/types';
@@ -25,9 +26,7 @@ const TEXT = {
     gridSize: msg('widget.layoutPicker.gridSize', '{cols} × {rows}'),
 };
 
-const STYLE_ID = 'vela-widget-layout-picker-v15';
-// One monochrome selection language across the panel: lit cells and sync ON
-// switches both speak --vela-selected-*.
+const STYLE_ID = 'vela-widget-layout-picker-v16';
 const CSS = css`@layer vela.chrome {
 
 .vela-lp-layer { position: absolute; z-index: ${t.z.menu}; }
@@ -78,25 +77,31 @@ const CSS = css`@layer vela.chrome {
 .vela-lp-badge:hover { color: ${t.fg.bright}; border-color: ${t.fg.muted}; }
 .vela-lp-tip { display: flex; flex-direction: column; gap: 4px; max-width: 230px; white-space: normal; }
 .vela-lp-vsep { width: 1px; flex: none; align-self: stretch; background: ${t.border.faint}; }
-.vela-lp-layout { width: 132px; display: flex; flex-direction: column; align-items: center; }
+.vela-lp-layout { width: 176px; display: flex; flex-direction: column; }
 .vela-lp-layout > .vela-lp-heading,
 .vela-lp-layout > .vela-lp-presets { align-self: stretch; }
-.vela-lp-grid { display: grid; grid-template-columns: repeat(4, 24px); grid-auto-rows: 24px; gap: 4px; }
-.vela-lp-sq {
+/* Screen-count choices: arrangement icon + count label, one row per count. */
+.vela-lp-screens { display: flex; flex-direction: column; gap: 2px; }
+.vela-lp-screen {
     all: unset;
     box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
     border-radius: ${t.radius.sm};
-    background: ${t.hover};
-    border: 1px solid ${t.border.faint};
     cursor: pointer;
-    transition: background ${t.dur.fast} ${t.ease}, border-color ${t.dur.fast} ${t.ease};
+    color: ${t.fg.muted};
+    font-size: 13px;
+    white-space: nowrap;
+    transition: background ${t.dur.fast} ${t.ease}, transform ${t.dur.fast} ${t.ease};
 }
-.vela-lp-sq:hover { background: ${t.hover.strong}; border-color: ${t.border.strong}; }
-/* Selected/previewed squares — the shared monochrome selection chip. */
-.vela-lp-sq[data-on='1'] {
-    background: ${t.selected.bg};
-    border-color: ${t.selected.bg};
-}
+.vela-lp-screen:hover { background: ${t.hover}; }
+.vela-lp-screen:active { transform: scale(0.98); }
+.vela-lp-screen[data-checked='1'] { background: ${t.hover.strong}; color: ${t.fg.bright}; }
+.vela-lp-screen .vela-lp-glyph { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; color: ${t.fg.muted}; }
+.vela-lp-screen[data-checked='1'] .vela-lp-glyph { color: ${t.fg.bright}; }
+.vela-lp-screen .vela-lp-glyph svg { width: 20px; height: 20px; display: block; }
 .vela-lp-presets { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
 .vela-lp-preset { all: unset; box-sizing: border-box; padding: 5px 8px; border-radius: ${t.radius.sm}; cursor: pointer; color: ${t.fg.muted}; font-size: 12px; white-space: nowrap; transition: transform ${t.dur.fast} ${t.ease}; }
 .vela-lp-preset:hover { background: ${t.hover}; }
@@ -133,10 +138,17 @@ const CSS = css`@layer vela.chrome {
 
 }`;
 
-/** The picker canvas is a fixed 4×4 — 16 cells, the workspace pool capacity. */
-const GRID = 4;
+/** One screen-count choice: a layout id, its label, its arrangement glyph (`<svg>`
+ *  markup, may be omitted), and whether it is the current layout. */
+export interface LayoutScreenChoice {
+    id: string;
+    label: string;
+    glyph?: string;
+    checked: boolean;
+}
 
-/** The current layout's footprint on the canvas (mirrors the workspace's LayoutShape). */
+/** The current layout's footprint on the picker canvas (mirrors the workspace's
+ *  LayoutShape) — kept for hosts that still drive the canvas helpers. */
 export type LayoutPickerShape = { rows: number; cols: number };
 
 /** A grid layout's name, columns by rows (`2 × 3`), in the shell's language. */
@@ -144,52 +156,23 @@ export function layoutGridLabel(cols: number, rows: number, i18n?: Translator | 
     return textOf(i18n, TEXT.gridSize, { cols, rows });
 }
 
-/** Build the bare 4×4 canvas (16 squares, row-major). Interaction wiring stays with the
- *  caller — the desktop popover adds hover previews, the mobile drawer taps to apply. */
-export function layoutGridCanvas(doc: Document, i18n?: Translator | null): { el: HTMLElement; squares: HTMLButtonElement[] } {
-    injectChromeStyles(STYLE_ID, CSS, doc);
-    const el = doc.createElement('div');
-    el.className = 'vela-lp-grid';
-    const squares: HTMLButtonElement[] = [];
-    for (let r = 0; r < GRID; r += 1) {
-        for (let c = 0; c < GRID; c += 1) {
-            const sq = doc.createElement('button');
-            sq.className = 'vela-lp-sq';
-            sq.dataset.r = String(r);
-            sq.dataset.c = String(c);
-            sq.setAttribute('aria-label', textOf(i18n, TEXT.gridSize, { cols: c + 1, rows: r + 1 }));
-            squares.push(sq);
-            el.appendChild(sq);
-        }
-    }
-    return { el, squares };
-}
-
-/** Light the `shape` rectangle from the top-left (null = nothing lit). */
-export function paintLayoutGrid(squares: readonly HTMLButtonElement[], shape: LayoutPickerShape | null): void {
-    for (const sq of squares) {
-        const on = shape !== null && Number(sq.dataset.r) < shape.rows && Number(sq.dataset.c) < shape.cols;
-        if (on) sq.dataset.on = '1';
-        else delete sq.dataset.on;
-    }
-}
-
 export interface LayoutPickerOptions {
     /** Topbar button that toggles the panel. */
     trigger: HTMLElement;
     /** Positioning/theming host (the widget root — the panel portals inside it). */
     host: HTMLElement;
-    /** Current layout's canvas shape (null = a preset the canvas cannot express). */
-    shape: () => LayoutPickerShape | null;
-    /** Registered layouts NOT expressible on the canvas — rendered as labeled rows. */
+    /** The screen-count choices (1, 2, 3, 4 screens…), each with its arrangement
+     *  glyph — re-read on every open. */
+    screens: () => LayoutScreenChoice[];
+    /** Registered layouts outside the screen counts — rendered as labeled rows. */
     presets: () => Array<{ id: string; label: string; checked: boolean }>;
-    onSelectGrid: (rows: number, cols: number) => void;
+    onSelectScreen: (id: string) => void;
     onSelectPreset: (id: string) => void;
     /** SYNC switch rows (re-read on every open and after every toggle). */
     syncs: () => Array<{ id: string; label: string; checked: boolean }>;
     onToggleSync: (id: string) => void;
     onOpenChange?: (open: boolean) => void;
-    /** The shell's translator (headings, help, square names). Absent: English. */
+    /** The shell's translator (headings, help). Absent: English. */
     i18n?: Translator;
 }
 
@@ -199,7 +182,7 @@ export class LayoutPicker {
     private readonly layer: HTMLElement;
     /** The picker card inside the layer — the element open/close are announced on. */
     private readonly panel: HTMLElement;
-    private readonly squares: HTMLButtonElement[] = []; // row-major, 16 entries
+    private readonly screensEl: HTMLElement;
     private readonly infoTip: Tooltip;
     private readonly presetsEl: HTMLElement;
     private readonly syncEl: HTMLElement;
@@ -209,8 +192,6 @@ export class LayoutPicker {
     private isOpen = false;
     /** The card's exit animation after a close; a reopen cancels it. */
     private exit: SurfaceExit | null = null;
-    /** Hover preview (1-based rows/cols), null = show current shape. */
-    private hover: { rows: number; cols: number } | null = null;
 
     private readonly onDocPointerDown = (e: PointerEvent): void => {
         const t = e.target as Node | null;
@@ -239,7 +220,7 @@ export class LayoutPicker {
         cols.className = 'vela-lp-cols';
         panel.appendChild(cols);
 
-        // ── left column: the LAYOUT canvas ──
+        // ── left column: the screen-count choices ──
         const layoutCol = doc.createElement('div');
         layoutCol.className = 'vela-lp-layout';
         const layoutHeading = doc.createElement('div');
@@ -258,9 +239,9 @@ export class LayoutPicker {
             content: () => this.tipNode(),
         });
 
-        const { el: grid, squares } = layoutGridCanvas(doc, opts.i18n);
-        this.squares.push(...squares);
-        layoutCol.appendChild(grid);
+        this.screensEl = doc.createElement('div');
+        this.screensEl.className = 'vela-lp-screens';
+        layoutCol.appendChild(this.screensEl);
 
         this.presetsEl = doc.createElement('div');
         this.presetsEl.className = 'vela-lp-presets';
@@ -283,31 +264,6 @@ export class LayoutPicker {
         syncCol.appendChild(this.syncEl);
         cols.appendChild(syncCol);
 
-        // ── canvas interactions: hover previews the rectangle, click applies it ──
-        grid.addEventListener('pointerdown', (e) => {
-            const sq = this.squareAt(e);
-            if (!sq) return;
-            e.preventDefault();
-            const { r, c } = this.squarePos(sq);
-            this.close();
-            this.opts.onSelectGrid(r + 1, c + 1);
-        });
-        grid.addEventListener('pointermove', (e) => {
-            const sq = this.squareAt(e);
-            if (!sq) return;
-            const { r, c } = this.squarePos(sq);
-            if (this.hover?.rows !== r + 1 || this.hover?.cols !== c + 1) {
-                this.hover = { rows: r + 1, cols: c + 1 };
-                this.render();
-            }
-        });
-        grid.addEventListener('pointerleave', () => {
-            if (this.hover) {
-                this.hover = null;
-                this.render();
-            }
-        });
-
         opts.trigger.addEventListener('click', () => this.toggle());
         opts.trigger.setAttribute('aria-haspopup', 'true');
         opts.trigger.setAttribute('aria-expanded', 'false');
@@ -324,7 +280,6 @@ export class LayoutPicker {
         this.isOpen = true;
         this.exit?.cancel();
         this.exit = null;
-        this.hover = null;
         this.relabel();
         this.refresh();
         this.layer.style.display = '';
@@ -352,12 +307,12 @@ export class LayoutPicker {
         this.opts.onOpenChange?.(false);
     }
 
-    /** Re-read shape/presets/syncs and re-render (no-op while closed — `open` re-reads). */
+    /** Re-read screens/presets/syncs and re-render (no-op while closed — `open` re-reads). */
     refresh(): void {
         if (!this.isOpen) return;
+        this.renderScreens();
         this.renderPresets();
         this.renderSyncs();
-        this.render();
     }
 
     destroy(): void {
@@ -367,26 +322,14 @@ export class LayoutPicker {
         this.layer.remove();
     }
 
-    /** Fixed text and square names in the current language. */
+    /** Fixed text re-read in the current language. */
     relabel(): void {
         const i18n = this.opts.i18n;
         for (const { el, text } of this.fixedText) el.textContent = textOf(i18n, text);
         this.infoTip.setContent(() => this.tipNode());
-        for (const sq of this.squares) {
-            const { r, c } = this.squarePos(sq);
-            sq.setAttribute('aria-label', textOf(i18n, TEXT.gridSize, { cols: c + 1, rows: r + 1 }));
-        }
     }
 
     // ── internals ──
-    private squareAt(e: PointerEvent): HTMLButtonElement | null {
-        const sq = (e.target as Element | null)?.closest?.('.vela-lp-sq');
-        return sq instanceof HTMLButtonElement ? sq : null;
-    }
-
-    private squarePos(sq: HTMLButtonElement): { r: number; c: number } {
-        return { r: Number(sq.dataset.r), c: Number(sq.dataset.c) };
-    }
 
     /** Help copy for the LAYOUT "?" badge. */
     private tipNode(): HTMLElement {
@@ -396,9 +339,32 @@ export class LayoutPicker {
         return tip;
     }
 
-    /** Project the interaction state onto the DOM (the hover/current rectangle). */
-    private render(): void {
-        paintLayoutGrid(this.squares, this.hover ?? this.opts.shape());
+    private renderScreens(): void {
+        const doc = this.doc;
+        this.screensEl.replaceChildren();
+        for (const s of this.opts.screens()) {
+            const b = doc.createElement('button');
+            b.className = 'vela-lp-screen';
+            b.dataset.screen = s.id;
+            if (s.checked) b.dataset.checked = '1';
+            b.setAttribute('aria-label', s.label);
+            if (s.glyph) {
+                const glyph = doc.createElement('span');
+                glyph.className = 'vela-lp-glyph';
+                glyph.setAttribute('aria-hidden', 'true');
+                glyph.innerHTML = s.glyph;
+                b.appendChild(glyph);
+            }
+            const label = doc.createElement('span');
+            label.className = 'vela-lp-label';
+            label.textContent = s.label;
+            b.appendChild(label);
+            b.addEventListener('click', () => {
+                this.close();
+                this.opts.onSelectScreen(s.id);
+            });
+            this.screensEl.appendChild(b);
+        }
     }
 
     private renderPresets(): void {

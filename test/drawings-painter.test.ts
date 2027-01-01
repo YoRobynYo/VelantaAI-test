@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { DrawingPainter } from '../src/renderers/native/drawings/DrawingPainter';
 import { sliceKeyFor } from '../src/renderers/native/drawings/UserDrawingController';
-import { createDrawing, type Projector } from '../src/core/drawings';
+import { createDrawing, PositionTool, type Projector } from '../src/core/drawings';
+import { BEARISH } from '../src/core/palette';
 import type { VelaTheme } from '../src/core/options';
 
 /** Linear projector: x = time, y = 100 − price, single pane 'price'. */
@@ -85,6 +86,194 @@ describe('DrawingPainter.paintAll handle highlighting', () => {
         new DrawingPainter().paintHighlights(ctx, drawings, fakeProjector(), new Set(['b']));
         expect(arcs()).toBe(1); // b's handle …
         expect(lines()).toBe(0); // … and neither body
+    });
+});
+
+describe('DrawingPainter position tool handles', () => {
+    function position(id = 'position') {
+        const drawing = createDrawing('position', {
+            id,
+            paneId: 'price',
+            anchors: [
+                { time: 10, price: 50 },
+                { time: 20, price: 40 },
+                { time: 20, price: 70 },
+            ],
+        })!;
+        drawing.applySettings({ showText: false, lossColor: '#ff0000', profitColor: '#00ff00' });
+        return drawing as PositionTool;
+    }
+
+    function positionRecordingCtx() {
+        const base = recordingCtx();
+        const texts: string[] = [];
+        const textPositions: Array<{ text: string; x: number; y: number; fill: string }> = [];
+        const circles: Array<{ x: number; y: number; fill: string }> = [];
+        const fills: Array<{ x: number; y: number; w: number; h: number; alpha: number }> = [];
+        const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+        const coloredSegments: Array<{ x1: number; y1: number; x2: number; y2: number; color: string }> = [];
+        const ctx = base.ctx as unknown as Record<string, unknown>;
+        let circle: { x: number; y: number } | null = null;
+        let start: { x: number; y: number } | null = null;
+        ctx.arc = (x: number, y: number) => { circle = { x, y }; };
+        ctx.moveTo = (x: number, y: number) => { start = { x, y }; };
+        ctx.lineTo = (x: number, y: number) => {
+            if (start) {
+                segments.push({ x1: start.x, y1: start.y, x2: x, y2: y });
+                coloredSegments.push({ x1: start.x, y1: start.y, x2: x, y2: y, color: String(ctx.strokeStyle) });
+            }
+            start = { x, y };
+        };
+        ctx.fillRect = (x: number, y: number, w: number, h: number) => {
+            fills.push({ x, y, w, h, alpha: Number(ctx.globalAlpha) });
+        };
+        ctx.fill = () => {
+            if (circle) circles.push({ ...circle, fill: String(ctx.fillStyle) });
+        };
+        ctx.fillText = (text: string, x = 0, y = 0) => {
+            texts.push(text);
+            textPositions.push({ text, x, y, fill: String(ctx.fillStyle) });
+        };
+        ctx.measureText = (text: string) => ({ width: text.length * 6 });
+        return { ctx: base.ctx, texts: () => texts, textPositions: () => textPositions, circles: () => circles, fills: () => fills, segments: () => segments, coloredSegments: () => coloredSegments };
+    }
+
+    it('paints stop and target badges even when unselected', () => {
+        const { ctx, texts, circles } = positionRecordingCtx();
+
+        new DrawingPainter().paintAll(ctx, [position()], fakeProjector(), theme);
+
+        expect(texts()).toEqual(['−', '+']);
+        expect(circles()).toEqual([
+            { x: 20, y: 60, fill: '#ff0000' },
+            { x: 20, y: 30, fill: '#00ff00' },
+        ]);
+    });
+
+    it('keeps both badges and the generic entry handle when selected', () => {
+        const { ctx, texts, circles } = positionRecordingCtx();
+
+        new DrawingPainter().paintAll(ctx, [position()], fakeProjector(), theme, { selected: new Set(['position']) });
+
+        expect(texts()).toContain('−');
+        expect(texts()).toContain('+');
+        expect(circles().some(({ x, y }) => x === 10 && y === 50)).toBe(true);
+        expect(circles().some(({ x, y, fill }) => x === 20 && y === 60 && fill === '#ff0000')).toBe(true);
+        expect(circles().some(({ x, y, fill }) => x === 20 && y === 30 && fill === '#00ff00')).toBe(true);
+    });
+
+    it('ticket plan paints the split Buy pill and units tag with grey idle TP/SL tags', () => {
+        const d = position();
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
+        const { ctx, texts, fills, coloredSegments } = positionRecordingCtx();
+
+        new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme);
+
+        expect(texts()).toEqual(['Buy', '2.000 | Market']);
+        expect(fills()).toHaveLength(0); // unticked TP/SL have no shaded profit/risk zones
+        expect(coloredSegments()).toContainEqual(
+            { x1: 0, y1: 45, x2: 200, y2: 45, color: '#2962ff' }, // fixed Market
+        );
+        expect(coloredSegments().some(({ y1, y2 }) => y1 === 60 && y2 === 60)).toBe(false); // unticked SL has no guide
+        expect(coloredSegments().some(({ y1, y2 }) => y1 === 30 && y2 === 30)).toBe(false); // unticked TP has no guide
+    });
+
+    it('paints long ticked TP/SL amount tags starting at the Buy pill and ending at the entry tag', () => {
+        const d = position();
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const overlay = positionRecordingCtx();
+        const painter = new DrawingPainter();
+        painter.paintAll(overlay.ctx, [d], fakeProjector(), theme);
+        painter.paintAxisTags(overlay.ctx, [d], fakeProjector(), theme, () => '');
+
+        const positions = overlay.textPositions();
+        expect(positions.map(({ text }) => text)).toEqual([
+            'Buy', '2.000 | Market',
+            'TP 70.00', 'Market 55.00', 'SL 40.00',
+            '2.000', '|', '−20 USD',
+            '2.000', '|', '+40 USD',
+        ]);
+        // Entry pill/tag and both long tags share the same right edge (plotWidth 200).
+        expect(positions[0]!.x).toBeLessThan(positions[1]!.x);
+        // Zoomed out, the true prices (TP y30, SL y60) are only 15px from Market (y45), so the
+        // tags/rings are pushed apart to a 1px edge gap (centres y26/y64); dotted lines stay true.
+        expect(overlay.segments()).toContainEqual({ x1: 0, y1: 30, x2: 200, y2: 30 }); // TP dotted guide at its true price
+        expect(overlay.segments()).toContainEqual({ x1: 114, y1: 26, x2: 114, y2: 64 }); // spine joins the pushed-apart TP/entry/SL rings
+    });
+
+    it('mirrors Sell levels and uses red Market with orange SL and green TP price-axis tags', () => {
+        const d = createDrawing('position', {
+            id: 'short-plan',
+            paneId: 'price',
+            anchors: [{ time: 10, price: 50 }, { time: 20, price: 60 }, { time: 20, price: 30 }],
+        })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 50;
+        d.plannedQuantity = 3;
+        d.lossColor = '#f5a623';
+        d.profitColor = '#089981';
+        const idle = positionRecordingCtx();
+
+        new DrawingPainter().paintAll(idle.ctx, [d], fakeProjector(), theme);
+
+        expect(idle.texts()).toEqual(['Sell', '3.000 | Market']);
+        expect(idle.coloredSegments()).toContainEqual(
+            { x1: 0, y1: 50, x2: 200, y2: 50, color: BEARISH }, // fixed Sell Market
+        );
+        expect(idle.coloredSegments().some(({ y1, y2 }) => y1 === 40 && y2 === 40)).toBe(false); // unticked SL has no guide
+        expect(idle.coloredSegments().some(({ y1, y2 }) => y1 === 70 && y2 === 70)).toBe(false); // unticked TP has no guide
+
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const tags = positionRecordingCtx();
+        new DrawingPainter().paintAxisTags(tags.ctx, [d], fakeProjector(), theme, () => '');
+        expect(tags.texts()).toEqual([
+            'SL 60.00', 'Market 50.00', 'TP 30.00',
+            '3.000', '|', '−30 USD',
+            '3.000', '|', '+60 USD',
+        ]);
+    });
+
+    it('dragging a level activates its long tag and shades only the dragged side', () => {
+        const d = position();
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
+        const idle = positionRecordingCtx();
+        new DrawingPainter().paintAll(idle.ctx, [d], fakeProjector(), theme);
+        const idleFills = idle.fills();
+
+        d.anchors[1]!.price = 45; // simulate the stop box moving toward the fixed entry
+        d.dragHandle(1, { time: 20, price: 45 });
+        d.constrainHandleDrag(1);
+        const { ctx, texts, fills, coloredSegments } = positionRecordingCtx();
+
+        new DrawingPainter().paintAll(ctx, [d], fakeProjector(), theme, { dragged: 'position' });
+        // The spine is painted by paintAll; capture it before the axis-tag pass below.
+        // Dragged SL (true y55) is only 10px below Market (y45), so its tag/ring is pushed to
+        // a 1px edge gap below the entry row (centre y64); the dotted SL line stays at y55.
+        expect(coloredSegments().some(({ x1, y1, x2, y2 }) => x1 === 114 && y1 === 45 && x2 === 114 && y2 === 64)).toBe(true);
+        new DrawingPainter().paintAxisTags(ctx, [d], fakeProjector(), theme, () => '');
+
+        expect(fills()).toHaveLength(1); // only the dragged SL zone is shaded
+        expect(fills().every(({ alpha }) => alpha > 0 && alpha <= 0.13)).toBe(true);
+        expect(idleFills).toHaveLength(0);
+        expect(fills()[0]!.h).toBe(5); // entry 50 (y50) to dragged stop 45 (y55)
+        expect(texts()).toEqual(['Buy', '2.000 | Market', 'Market 55.00', 'SL 45.00', '2.000', '|', '−10 USD', 'TP']);
+        expect(coloredSegments()).toContainEqual({ x1: 0, y1: 55, x2: 200, y2: 55, color: '#ff0000' });
+        expect(coloredSegments()).toContainEqual({ x1: 0, y1: 45, x2: 200, y2: 45, color: '#2962ff' });
+
+        const released = positionRecordingCtx();
+        new DrawingPainter().paintAll(released.ctx, [d], fakeProjector(), theme);
+        new DrawingPainter().paintAxisTags(released.ctx, [d], fakeProjector(), theme, () => '');
+        expect(released.fills()).toHaveLength(1); // the dragged level stays long/active after release
+        expect(released.texts()).toEqual(['Buy', '2.000 | Market', 'Market 55.00', 'SL 45.00', '2.000', '|', '−10 USD', 'TP']);
     });
 });
 

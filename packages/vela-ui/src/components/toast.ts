@@ -169,7 +169,7 @@ function settle(id: ToastId, reason: 'dismiss' | 'auto'): void {
     emit({ kind: 'dismiss', id });
 }
 
-const resolve = <A>(v: ToastContent | ((a: A) => ToastContent) | undefined, arg: A): ToastContent | undefined => (typeof v === 'function' && v.length > 0 ? (v as (a: A) => ToastContent)(arg) : (v as ToastContent | undefined));
+const resolve = <A,>(v: ToastContent | ((a: A) => ToastContent) | undefined, arg: A): ToastContent | undefined => (typeof v === 'function' && v.length > 0 ? (v as (a: A) => ToastContent)(arg) : (v as ToastContent | undefined));
 
 function promiseToast<T>(source: PromiseSource<T>, data: PromiseData<T> = {}): ToastPromise<T> {
     const { loading, success, error, description, finally: done, ...rest } = data;

@@ -6,7 +6,7 @@ import { msg } from '../core/i18n/message';
 import type { MessageArgs, MessageLike, Translator } from '../core/i18n/types';
 import { DropdownMenu, type MenuItemDescriptor } from '@luxalgo/vela-ui/dropdown-menu';
 import { Tooltip } from '@luxalgo/vela-ui/tooltip';
-import { LayoutPicker, type LayoutPickerShape } from './layout-picker';
+import { LayoutPicker, type LayoutScreenChoice } from './layout-picker';
 import { iconEl, iconMarkup, registerIcon } from '@luxalgo/vela-ui/icons';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { chartType } from '../chart-types/registry';
@@ -193,16 +193,16 @@ export interface TopbarOptions {
     onTimeframeChip?: (tf: string) => void;
     onPriceStyle: (style: string) => void;
     /** Optional workspace LAYOUT dropdown (rendered after the style dropdown when
-     *  given) — the grid-canvas picker composing uniform grids, with the workspace
-     *  SYNC switches beside it. Everything is read live, so plugin-registered
+     *  given) — the screen-count choices (1, 2, 3, 4 screens…), with the workspace
+     *  SYNC switches beside them. Everything is read live, so plugin-registered
      *  layouts and setting flips appear automatically. */
     layout?: {
         current: string;
-        /** Current layout's picker-canvas shape (null = not canvas-expressible). */
-        shape: () => LayoutPickerShape | null;
-        /** Registered layouts the canvas cannot express — rendered as labeled rows. */
+        /** The screen-count choices, each with its arrangement glyph. */
+        screens: () => LayoutScreenChoice[];
+        /** Registered layouts outside the screen counts — rendered as labeled rows. */
         presets: () => Array<{ id: string; label: string }>;
-        onSelectGrid: (rows: number, cols: number) => void;
+        onSelectScreen: (id: string) => void;
         onSelectPreset: (id: string) => void;
         /** SYNC switch rows (re-read on every open and after each toggle). */
         syncs: () => Array<{ id: string; label: string; checked: boolean }>;
@@ -525,9 +525,9 @@ export class Topbar {
                 trigger: this.layoutButton,
                 host,
                 ...(opts.i18n ? { i18n: opts.i18n } : {}),
-                shape: () => layout.shape(),
+                screens: () => layout.screens().map((s) => ({ ...s, checked: s.id === this.layoutId })),
                 presets: () => layout.presets().map((p) => ({ ...p, checked: p.id === this.layoutId })),
-                onSelectGrid: (rows, cols) => layout.onSelectGrid(rows, cols),
+                onSelectScreen: (id) => layout.onSelectScreen(id),
                 onSelectPreset: (id) => layout.onSelectPreset(id),
                 syncs: () => layout.syncs(),
                 onToggleSync: (id) => layout.onToggleSync(id),

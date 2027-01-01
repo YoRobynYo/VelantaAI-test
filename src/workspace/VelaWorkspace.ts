@@ -54,7 +54,7 @@ import { PriceScaleDrawer } from '../widget/price-scale-drawer';
 import { DrawingPill } from '../widget/drawing-pill';
 import { priceStyleIds } from '../renderers/native/core/chartConfig';
 import { resolveIndicators, type IndicatorManifest, type ResolvedIndicator } from '../widget/indicators';
-import { DrawingToolbar } from '../renderers/native/drawings/DrawingToolbar';
+import { DrawingToolbar, type DrawingToolbarAction } from '../renderers/native/drawings/DrawingToolbar';
 import { applyAttributionMarkTheme, createAttributionMark, createCustomMark, relabelAttributionMark } from '../renderers/native/chrome/AttributionMark';
 import { rendererDefaults } from '../core/renderer-defaults';
 import { buildToolbar, getDrawingType, type DrawingTypeKey, type SerializedDrawing, type SnapMode, type ToolbarDefinition } from '../core/drawings';
@@ -76,9 +76,8 @@ import {
     activeAfterLayout,
     orderAfterLayout,
     ensureLayout,
-    layoutForGrid,
-    layoutShape,
     layoutGlyph,
+    screenChoices,
     occupancyGrid,
     type LayoutDefinition,
     type TrackSizes,
@@ -120,6 +119,8 @@ export interface VelaWorkspaceOptions extends Omit<VelaOptions, 'height'>, VelaS
      *  cell (per-cell in-chart bars stay hidden either way; a `drawings` object still
      *  configures tools/persistence per cell). Default true. */
     drawingToolbar?: boolean;
+    /** Host actions to place above Cursor in the shared toolbar. */
+    drawingToolbarTopActions?: readonly DrawingToolbarAction[];
     /** Sync links between cells: per kind, `true` = all cells, or a `{cellId: group}`
      *  record (only same-group cells follow each other). `crosshair` mirrors the
      *  pointer time as ghost crosshairs on the followers (also toggleable from the
@@ -769,11 +770,13 @@ export class VelaWorkspace {
             // button and no sync switches (see TopbarOptions.layout).
             layout: this.monoLayout ? undefined : {
                 current: this.def.id,
-                // The picker composes dynamic layouts on its grid canvas; registered
-                // presets the canvas cannot express (bespoke plugin areas) list as rows.
-                shape: () => layoutShape(this.def),
-                presets: () => layouts(this.localeState).filter((l) => layoutShape(l) === null).map((l) => ({ id: l.id, label: l.label })),
-                onSelectGrid: (rows, cols) => this.setLayout(layoutForGrid(rows, cols)),
+                // The screen-count choices (1, 2, 3, 4 screens), each with its
+                // arrangement glyph. The menu offers only these four counts for now
+                // (more can join screenChoices later); other registered layouts
+                // stay reachable by id, just not listed.
+                screens: () => screenChoices(this.localeState).map((l) => ({ id: l.id, label: l.label, glyph: layoutGlyph(l), checked: l.id === this.def.id })),
+                presets: () => [],
+                onSelectScreen: (id) => this.setLayout(id),
                 onSelectPreset: (id) => this.setLayout(id),
                 // The SYNC switches reflect the simple all-cells form; flipping one
                 // OVERRIDES a host-set group record with plain on/off (groups stay an
@@ -835,6 +838,7 @@ export class VelaWorkspace {
                 setPanelActive: (id, open) => {
                     this.topbar.setPanelActive(id, open);
                     this.sidebar?.setPanelActive(id, open);
+                    this.drawToolbar?.setTopActionActive(id, open);
                 },
             },
             context: () => this.context(),
@@ -929,6 +933,7 @@ export class VelaWorkspace {
                           this.sync.set('drawings', on);
                           this.refocusActive();
                       },
+                      topActions: opts.drawingToolbarTopActions,
                   },
               )
             : null;
@@ -936,6 +941,9 @@ export class VelaWorkspace {
         this.drawToolbar?.setVisible(true);
         // Sync settings applied before the bar existed (boot/persisted) — reflect now.
         this.drawToolbar?.setDrawingsSyncMode(!!this.syncOpts.drawings);
+        for (const action of opts.drawingToolbarTopActions ?? []) {
+            this.drawToolbar?.setTopActionActive(action.id, this.dock.openId === action.id);
+        }
 
         this.bottombar =
             opts.bottombar !== false
@@ -3234,17 +3242,14 @@ export class VelaWorkspace {
             // slot's own routed button (screenshot) or stop (indicators), never as a row.
             primaryActions: () => this.drawerActions('left'),
             actions: () => this.drawerActions('right'),
-            // The desktop layout dropdown's whole surface — the grid canvas, the
-            // non-canvas presets and the sync switches — relocated into the kebab
+            // The desktop layout dropdown's whole surface — the screen choices, the
+            // other presets and the sync switches — relocated into the kebab
             // drawer (the topbar is hidden on mobile). Same reads as the topbar block;
             // single-chart mode and a composition without 'layout' omit it here too.
             layout: this.monoLayout || !has('layout') ? undefined : {
-                shape: () => layoutShape(this.def),
-                presets: () =>
-                    layouts(this.localeState)
-                        .filter((l) => layoutShape(l) === null)
-                        .map((l) => ({ id: l.id, label: l.label, checked: l.id === this.def.id })),
-                onSelectGrid: (rows, cols) => this.setLayout(layoutForGrid(rows, cols)),
+                screens: () => screenChoices(this.localeState).map((l) => ({ id: l.id, label: l.label, glyph: layoutGlyph(l), checked: l.id === this.def.id })),
+                presets: () => [],
+                onSelectScreen: (id) => this.setLayout(id),
                 onSelectPreset: (id) => this.setLayout(id),
                 syncs: () => this.syncRows(),
                 onToggleSync: (id) => {

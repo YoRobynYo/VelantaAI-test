@@ -415,6 +415,20 @@ describe('EngineOrchestrator', () => {
         expect(renderer.removed).toHaveLength(0);
     });
 
+    it('returns a detached snapshot of the latest raw bar for late-mounted consumers', async () => {
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, {
+            renderer: new FakeRenderer(), engines: [], dataFeed: new MockDataFeed(),
+        });
+        await chart.ready();
+
+        const expected = makeBars(50)[49]!;
+        const snapshot = chart.getLatestBar();
+        expect(snapshot).toEqual(expected);
+        snapshot!.close = 0;
+        expect(chart.getLatestBar()).toEqual(expected);
+        chart.destroy();
+    });
+
     it('setTheme re-skins the renderer and emits theme:changed; a same-theme call no-ops', async () => {
         const renderer = new FakeRenderer();
         const chart = new Vela({} as unknown as HTMLElement, { live: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });

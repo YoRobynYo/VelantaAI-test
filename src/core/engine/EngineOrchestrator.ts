@@ -746,6 +746,12 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         };
     }
 
+    /** The latest raw market bar held for this chart, detached from the internal series. */
+    getLatestBar(): OHLCV | null {
+        const bar = this.rawBars[this.rawBars.length - 1];
+        return bar ? { ...bar } : null;
+    }
+
     /**
      * Switch the chart's market IN PLACE — no destroy/recreate. The renderer stays
      * mounted (canvases, viewport policy, cosmetic config), panes and indicator records

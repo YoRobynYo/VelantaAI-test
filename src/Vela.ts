@@ -5,6 +5,7 @@ import type { VisibleRangePreset } from './core/visible-range';
 import type { VelaOptions, VelaTheme, MarketSwitch, MarketSnapshot, AddIndicatorOptions } from './core/options';
 import { resolveAnimations } from './core/options';
 import type { InputValue } from './core/model/inputs';
+import type { OHLCV } from './core/model/ohlcv';
 import type { IndicatorHandle } from './core/IndicatorHandle';
 import type { EngineContextSnapshot } from './core/ports/ScriptingEngine';
 import type { NativeIndicatorInfo } from './core/native-indicators';
@@ -376,6 +377,11 @@ export class Vela {
      *  new bars land). Listen to `market:changed` for committed identity changes. */
     get market(): MarketSnapshot {
         return this.orchestrator.marketSnapshot();
+    }
+
+    /** The latest raw market bar currently loaded, or null when no bar is available. Returns a copy; unlike the rendered series, this stays raw under derived price styles. */
+    getLatestBar(): OHLCV | null {
+        return this.orchestrator.getLatestBar();
     }
 
     /** Resolves once the chart is painted and interactive. For a symbol-backed chart this

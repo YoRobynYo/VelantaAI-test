@@ -349,6 +349,8 @@ export interface SidePanelDescriptor {
     icon: string;
     /** Sort key among the panel buttons (ascending; default 100 — after the built-ins). */
     order?: number;
+    /** Hide this panel's toggle from the desktop right sidebar while keeping the panel itself available. */
+    showInSidebar?: boolean;
     /** Declared width in px (default 280). */
     width?: number;
     /** Let the user drag the panel's inner edge (default false — a fixed column). */
@@ -369,11 +371,10 @@ export interface SidePanelDescriptor {
      *  (default `'default'`). On the mobile layout the header's close is the panel's only
      *  way out, so a headless panel must provide one. */
     header?: 'default' | 'none';
-    /** `'chart'` (default): a column in the chart row, beside the charts only. `'column'`: a
-     *  full-height column at the shell's right, beside the topbar, the charts, the strips and
-     *  the bottom bar, which all narrow to make room. On the mobile layout both kinds cover
-     *  the chart area alike; maximized, a `'column'` panel covers the chart column too. */
-    placement?: 'chart' | 'column';
+    /** `'chart'` (default): a column at the trailing edge of the chart row. `'leading'`: a
+     *  column at the leading edge of the chart row, before the charts; the chart narrows to
+     *  make room. `'column'`: a full-height column at the shell's right. */
+    placement?: 'chart' | 'leading' | 'column';
     mount(ctx: WidgetContext, body: HTMLElement, header: SidePanelHeader): SidePanelHandle | void;
 }
 
@@ -382,6 +383,7 @@ export interface SidePanelButton {
     id: string;
     title: string;
     icon: string;
+    showInSidebar?: boolean;
 }
 
 const registry = new Map<string, WidgetActionDescriptor>();

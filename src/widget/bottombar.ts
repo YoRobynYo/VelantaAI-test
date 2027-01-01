@@ -16,6 +16,7 @@ import { injectChromeStyles } from '../ui/chromeStyles';
 import { timezoneMenuRows, tzButtonLabel, resolveTimezone } from './timezones';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
+import { timeframeMs } from './timeframe';
 
 export interface RangePreset {
     /** Button label. */
@@ -49,6 +50,22 @@ export const RANGE_PRESETS: readonly RangePreset[] = [
     { id: '5Y', tf: 'W', preset: '5Y', bars: 300 }, //    5 years  @ 1W = 261
     { id: 'ALL', tf: 'W', preset: 'ALL', bars: 5000 }, // everything the provider serves
 ];
+
+const ICT2_REVIEW_TIMEFRAMES = new Set(['15', '30', '60']);
+const MONTH_MS = 30 * 86_400_000;
+
+/** On ICT 2 review intervals, the 1M chip keeps the selected chart resolution and
+ *  requests a full 30-day window plus a small history margin. Other intervals retain
+ *  the chip's standard resolution mapping. */
+export function rangePresetForTimeframe(preset: RangePreset, currentTimeframe: string): RangePreset {
+    if (preset.id !== '1M' || !ICT2_REVIEW_TIMEFRAMES.has(currentTimeframe)) return preset;
+    const monthBars = Math.ceil(MONTH_MS / timeframeMs(currentTimeframe));
+    return {
+        ...preset,
+        tf: currentTimeframe,
+        bars: monthBars + Math.ceil(monthBars * 0.05),
+    };
+}
 
 const STYLE_ID = 'vela-widget-bottombar';
 const CSS = css`@layer vela.chrome {

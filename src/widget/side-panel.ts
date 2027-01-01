@@ -52,6 +52,7 @@ const CSS = css`@layer vela.chrome {
     box-sizing: border-box;
     background: ${t.bg};
 }
+.vela-panel[data-placement='leading'] { border-inline-start: none; border-inline-end: 1px solid ${t.border}; }
 .vela-panel-header[hidden] { display: none; }
 .vela-panel-header {
     display: flex;
@@ -140,6 +141,7 @@ const CSS = css`@layer vela.chrome {
     touch-action: none;
     z-index: 1;
 }
+.vela-panel[data-placement='leading'] .vela-panel-resizer { inset-inline-start: auto; inset-inline-end: -3px; }
 .vela-panel-resizer::after {
     content: '';
     position: absolute;
@@ -153,6 +155,7 @@ const CSS = css`@layer vela.chrome {
    every draggable seam in the shell reads as one family. */
 .vela-panel-resizer:hover::after,
 .vela-panel-resizer[data-dragging]::after { background: ${t.separatorHover.line}; }
+.vela-panel[data-placement='leading'] .vela-panel-resizer::after { inset-inline-start: auto; inset-inline-end: 3px; }
 /* An OVERLAY panel floats over the chart's right edge instead of taking a column: the
    chart keeps its width and layout (the dock host is position:relative — the anchoring the
    mobile rule below relies on too). Same z-order as that mobile overlay, above the chart's
@@ -178,6 +181,16 @@ const CSS = css`@layer vela.chrome {
 }
 [data-layout='mobile'] .vela-panel-resizer { display: none; }
 [data-layout='mobile'] .vela-panel-max { display: none; }
+[data-layout='mobile'] .vela-panel[data-placement='leading'] {
+    position: relative;
+    inset: auto;
+    width: min(340px, 45vw);
+    max-width: 45vw;
+    z-index: auto;
+    border-inline-start: none;
+    border-inline-end: 1px solid ${t.border};
+    box-shadow: none;
+}
 
 }`;
 
@@ -495,7 +508,8 @@ export class SidePanel {
         });
         handle.addEventListener('pointermove', (e: PointerEvent) => {
             if (!dragging) return;
-            this.setWidth(startWidth + (startX - e.clientX));
+            const delta = this.el.dataset.placement === 'leading' ? e.clientX - startX : startX - e.clientX;
+            this.setWidth(startWidth + delta);
             e.preventDefault();
         });
         handle.addEventListener('pointerup', end);

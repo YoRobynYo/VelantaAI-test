@@ -26,7 +26,7 @@ import { Watermark } from '../widget/watermark';
 import { CellControls } from '../widget/cell-controls';
 import { ChartContextMenu } from '../widget/context-menu';
 import { WidgetHistory } from '../widget/history';
-import type { RangePreset } from '../widget/bottombar';
+import { rangePresetForTimeframe, type RangePreset } from '../widget/bottombar';
 import { indicatorLedger, ledgerEntryName, ledgerNativeType, type LedgerManifestEntry, type LedgerNativeEntry, type ResolvedIndicator } from '../widget/indicators';
 import { inputDeltas, type InputValue, type SymbolPickerFn } from '../core/model/inputs';
 import {
@@ -1367,35 +1367,37 @@ export class ChartCell {
     }
 
     /**
-     * Frame a bottombar range chip: switch to its timeframe, fetch the depth its window
-     * needs, and keep it framed (re-asserted once the deeper history is painted).
+     * Frame a bottombar range chip: switch to its timeframe (except the 1M review range
+     * on ICT intervals, which preserves the selected resolution), fetch enough history,
+     * and keep the window framed once the deeper data is painted.
      */
     applyRange(preset: RangePreset): void {
         if (!this.inner || this.destroyed) return;
         const shown = this.timeframe;
+        const resolved = rangePresetForTimeframe(preset, shown);
         // A chip names its timeframe explicitly: a running fallback ends, the chip's timeframe
         // is the requested one from here on.
         const endsFallback = this.fallback !== null;
         if (endsFallback) {
             this.fallback = null;
-            this.state.timeframe = preset.tf;
+            this.state.timeframe = resolved.tf;
         }
-        this.activeRangeId = preset.id;
-        const tfChanged = preset.tf !== shown;
-        const deeper = preset.bars > Math.max(this.state.bars ?? 500, this.rangeBars);
-        this.rangeBars = preset.bars;
+        this.activeRangeId = resolved.id;
+        const tfChanged = resolved.tf !== shown;
+        const deeper = resolved.bars > Math.max(this.state.bars ?? 500, this.rangeBars);
+        this.rangeBars = resolved.bars;
         if (tfChanged || deeper) {
-            this.pendingRange = preset;
+            this.pendingRange = resolved;
             void this.inner
-                .setMarket({ timeframe: preset.tf, bars: Math.max(this.state.bars ?? 500, this.rangeBars), visibleRange: preset.preset })
+                .setMarket({ timeframe: resolved.tf, bars: Math.max(this.state.bars ?? 500, this.rangeBars), visibleRange: resolved.preset })
                 .then(() => {
-                    if (!this.destroyed && this.pendingRange === preset) {
-                        this.inner?.setVisibleRangePreset(preset.preset);
+                    if (!this.destroyed && this.pendingRange === resolved) {
+                        this.inner?.setVisibleRangePreset(resolved.preset);
                         this.pendingRange = null;
                     }
                 });
         } else {
-            this.inner.setVisibleRangePreset(preset.preset);
+            this.inner.setVisibleRangePreset(resolved.preset);
         }
         if (endsFallback) this.deps.onMarketChanged(this.id); // the requested timeframe changed
     }

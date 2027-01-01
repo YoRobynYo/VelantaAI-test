@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createDrawing, deserializeDrawing, MeasureBox, PositionTool, formatDuration, type Projector } from '../src/core/drawings';
+import { TICKET_PLAN_IDLE_BUTTON_OFFSET, TICKET_PLAN_LEVEL_BUTTON_HEIGHT, TICKET_PLAN_LEVEL_BUTTON_WIDTH, ticketPlanDeoverlappedYs, ticketPlanEntryTagWidth, ticketPlanLevelButtonRect, ticketPlanRowLayout, ticketPlanTagRect, type TicketPlanTagPlacement } from '../src/core/drawings/types/PositionTool';
 
 const HR = 3600000;
 
@@ -72,10 +73,218 @@ describe('drawings/position tools', () => {
         expect(d.hitTest(5, 45, proj, 4)).toBe(true); // inside the position box
     });
 
+    it('ticket plan keeps Market fixed while two dots on the inset spine move SL and TP independently', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+
+        // Whole group shifted left: rings right of the tags at one shared x, ~80px from the
+        // axis (200px plot: squeezed tag 82..96, ring x 114).
+        expect(d.handlePoints(proj)).toEqual([[36, 50], [114, 60], [114, 30]]);
+        expect(d.hitHandle(114, 60, proj, 4)).toBe(1);
+        expect(d.hitTest(114, 60, proj, 4)).toBe(true); // stop dot adjusts SL
+        expect(d.hitHandle(114, 30, proj, 4)).toBe(2);
+        expect(d.hitTest(114, 30, proj, 4)).toBe(true); // target dot adjusts TP
+        expect(d.hitHandle(50, 50, proj, 4)).toBe(4); // chart Buy pill is a click button, not a drag handle
+        expect(d.hitTest(36, 50, proj, 4)).toBe(true); // …so it is clickable (the ring itself still does not drag)
+        expect(d.hitTest(160, 45, proj, 4)).toBe(false); // fixed Market line is not a handle
+        expect(d.hitHandle(90, 50, proj, 4)).toBe(-1); // inside the squeezed units|Market tag body — display only
+        expect(d.hitTest(110, 45, proj, 4)).toBe(false); // plan body is not draggable
+    });
+
+    it('uses the Market-height shared TP/SL tag rectangle for painting and dragging', () => {
+        const rect = ticketPlanLevelButtonRect(40, 50, 100);
+        expect(TICKET_PLAN_LEVEL_BUTTON_WIDTH).toBe(44);
+        expect(TICKET_PLAN_LEVEL_BUTTON_HEIGHT).toBe(18); // exactly the Market badge height
+        expect(rect).toEqual({ x: 40, top: 41, width: 44, height: 18 });
+    });
+
+    it('exposes entry minus, side button, and long-tag minus buttons as chart click parts', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market above the SL price so the three minus rows stay distinct
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const wide: Projector = { ...proj, width: 1200, height: 400 };
+        const layout = ticketPlanRowLayout(wide.width);
+        const marketY = 45;
+
+        expect(d.hitHandle(layout.minusX, marketY, wide, 0)).toBe(3);
+        expect(d.hitInfo(layout.minusX, marketY, wide, 0)?.part).toBe('ticket-cancel');
+        expect(d.hitHandle(layout.buttonX + 26, marketY, wide, 0)).toBe(4);
+        expect(d.hitInfo(layout.buttonX + 26, marketY, wide, 0)?.part).toBe('ticket-submit');
+
+        // Active tags use ticketPlanButtonY (idle offset until moved, then true price);
+        // every minus circle shares the one entry-row column, and every tag shares both edges.
+        const stopRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(1, wide)!, wide.height, true);
+        const targetRect = ticketPlanTagRect(layout, d.ticketPlanButtonY(2, wide)!, wide.height, true);
+        expect(stopRect.x).toBe(layout.buttonX); // long tags start where the Buy button starts
+        expect(targetRect.x).toBe(layout.buttonX);
+        expect(stopRect.x + stopRect.width).toBe(layout.tagRight);
+        expect(targetRect.x + targetRect.width).toBe(layout.tagRight);
+        expect(layout.spineX).toBeGreaterThan(layout.tagRight); // rings clear of the tags
+        const stopMinusX = layout.minusX;
+        const targetMinusX = layout.minusX;
+        const stopCy = stopRect.top + stopRect.height / 2;
+        const targetCy = targetRect.top + targetRect.height / 2;
+        expect(d.hitHandle(stopMinusX, stopCy, wide, 0)).toBe(5);
+        expect(d.hitInfo(stopMinusX, stopCy, wide, 0)?.part).toBe('ticket-stop-remove');
+        expect(d.hitHandle(targetMinusX, targetCy, wide, 0)).toBe(6);
+        expect(d.hitInfo(targetMinusX, targetCy, wide, 0)?.part).toBe('ticket-target-remove');
+        expect(d.onClick('ticket-submit')).toBe(false); // host action via drawing:click, not a drawing edit
+        expect(ticketPlanEntryTagWidth(200)).toBe(14); // squeezed hard to keep the 80px axis gap on a narrow plot
+        expect(ticketPlanEntryTagWidth(1200)).toBe(150); // full shared width on a normal plot
+    });
+
+    it('keeps untouched long-plan buttons a fixed screen distance from Market until that handle is dragged', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
+
+        // Idle tags sit exactly 1px from the entry tag: center offset 9 + 1 + 9 = 19.
+        expect(TICKET_PLAN_IDLE_BUTTON_OFFSET).toBe(19);
+        expect(d.ticketPlanButtonY(1, proj)).toBe(64); // SL 1px below the entry tag (45..63, tag at 64)
+        expect(d.ticketPlanButtonY(2, proj)).toBe(26); // TP 1px above the entry tag (tag at 26..44, entry 45..63)
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(244);
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(206);
+        // Idle tag hitbox: left-aligned with the entry tag (200px plot: tagX 82, 44 wide).
+        expect(d.hitHandle(100, 244, zoomed, 0)).toBe(1); // the idle visual and hitbox share a y
+
+        d.dragHandle(1, { time: 5 * HR, price: 49 });
+        d.constrainHandleDrag(1);
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(255); // moved SL follows its actual price
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(206); // untouched TP stays 1px from Market
+
+        const restored = deserializeDrawing(d.serialize()) as PositionTool;
+        expect(restored.ticketPlanStopMoved).toBe(true);
+        expect(restored.ticketPlanTargetMoved).toBe(false);
+        expect(restored.ticketPlanButtonY(1, zoomed)).toBe(255);
+        expect(restored.ticketPlanButtonY(2, zoomed)).toBe(206);
+    });
+
+    it('places untouched short-plan buttons on opposite sides of Market and moves only the dragged TP', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 60 }, { time: 10 * HR, price: 30 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
+
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(206); // short SL 1px above Market
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(244); // short TP 1px below Market
+
+        d.dragHandle(2, { time: 10 * HR, price: 31 });
+        d.constrainHandleDrag(2);
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(206); // untouched SL remains pinned 1px from Market
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(345); // dragged TP follows its actual price
+        expect(d.ticketPlanTargetMoved).toBe(true);
+    });
+
     it('short scenario labels SHORT and computes R:R', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 60 }, { time: 10 * HR, price: 30 }] })!;
         expect((d as PositionTool).directionLabel()).toBe('SHORT');
         expect((d as PositionTool).rr()).toBeCloseTo(2, 6); // |30−50| / |50−60| = 20/10
+    });
+
+    it('grey buttons have no price: 1px from the entry tag at any zoom until clicked or dragged', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market y45 on the base projector
+        const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
+
+        // Untouched: pixel-anchored to Market, identical 19px centre offset at every zoom.
+        expect(d.ticketPlanLevelActive(1)).toBe(false);
+        expect(d.ticketPlanLevelActive(2)).toBe(false);
+        expect(d.ticketPlanButtonY(2, proj)).toBe(45 - 19);
+        expect(d.ticketPlanButtonY(1, proj)).toBe(45 + 19);
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(225 - 19);
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(225 + 19);
+
+        // Clicked (ticked): takes its real price and follows the chart scale from then on.
+        d.ticketPlanTargetActive = true;
+        expect(d.ticketPlanButtonY(2, proj)).toBe(26); // TP true y30 is <19px from Market, pushed to 1px min
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(150); // at zoom, true price 500 − 70·5 — spreads with zoom
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(244); // SL still grey, still 1px from entry
+
+        // Dragged: also priced, and keeps the 1px minimum when zoomed back out.
+        d.dragHandle(1, { time: 5 * HR, price: 49 });
+        d.constrainHandleDrag(1);
+        expect(d.ticketPlanLevelActive(1)).toBe(true);
+        expect(d.ticketPlanButtonY(1, proj)).toBe(64); // true y51 pushed to 1px below entry row
+
+        // Minus: both flags clear, level returns to the grey button 1px from the entry tag.
+        d.ticketPlanStopActive = false;
+        d.ticketPlanStopMoved = false;
+        expect(d.ticketPlanLevelActive(1)).toBe(false);
+        expect(d.ticketPlanButtonY(1, proj)).toBe(64); // idle offset — coincidentally same centre here
+        expect(d.ticketPlanButtonY(1, zoomed)).toBe(244); // pixel-anchored again, not at its dragged price
+        d.ticketPlanTargetActive = false;
+        d.ticketPlanTargetMoved = false;
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(206);
+    });
+
+    it('removing a dragged level via minus (flags cleared) restores the idle 1px position', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        const zoomed: Projector = { ...proj, height: 400, yOf: (price, paneId) => (paneId === 'price' ? 500 - price * 5 : null) };
+        d.dragHandle(2, { time: 10 * HR, price: 58 });
+        d.constrainHandleDrag(2);
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(206); // priced true y210, pushed to the 1px minimum (206)
+        d.ticketPlanTargetActive = false;
+        d.ticketPlanTargetMoved = false;
+        expect(d.ticketPlanLevelActive(2)).toBe(false);
+        expect(d.ticketPlanButtonY(2, zoomed)).toBe(206); // grey again: 1px above entry tag
+    });
+
+    it('zoomed out, active TP/SL tags are pushed to a 1px edge gap from Market (entry stays centred)', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market y45; true TP y30 and SL y60 are only 15px away
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        // Entry half-height 9 (badge/minus), tag half-height 9: centres must be >= 19px out.
+        expect(d.ticketPlanButtonY(2, proj)).toBe(26); // TP pushed up: 26+9=35, entry top 36 → 1px gap
+        expect(d.ticketPlanButtonY(1, proj)).toBe(64); // SL pushed down: 64-9=55, entry bottom 54 → 1px gap
+        expect([...d.ticketPlanTagYs(proj).values()].sort((a, b) => a - b)).toEqual([26, 64]);
+    });
+
+    it('levels already further than the minimum gap stay at their true prices', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.ticketPlanStopActive = true;
+        d.ticketPlanTargetActive = true;
+        const far: Projector = { ...proj, yOf: (price, paneId) => (paneId === 'price' ? 200 - price * 2 : null) };
+        // Market y90, TP y60, SL y120 — 30px each side, no pushing needed.
+        expect(d.ticketPlanButtonY(2, far)).toBe(60);
+        expect(d.ticketPlanButtonY(1, far)).toBe(120);
+    });
+
+    it('extra TP levels stack 1px beyond the previous row when zoomed out', () => {
+        const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55; // Market y45
+        d.ticketPlanTargetActive = true;
+        d.ticketPlanExtraTargets = [
+            { moved: true, active: true, invalid: false },
+            { moved: true, active: true, invalid: false },
+        ];
+        d.anchors.push({ time: 15 * HR, price: 58 }, { time: 20 * HR, price: 56 });
+        // True Ys: TP 30, TP2 42, TP3 44 — all squeezed. Rows stack outward in distance
+        // order from Market (45), each 1px beyond the previous: TP3 (nearest) centre 26,
+        // TP2 centre 7, TP centre -12. Edge gaps are exactly 1px throughout.
+        expect(d.ticketPlanExtraButtonY(1, proj)).toBe(26);
+        expect(d.ticketPlanExtraButtonY(0, proj)).toBe(7);
+        expect(d.ticketPlanButtonY(2, proj)).toBe(-12);
+        // Pure layout: nearer rows keep their true price, farther rows stack beyond them.
+        const placements: TicketPlanTagPlacement[] = [
+            { key: 'outer', side: -1, desiredY: 10, halfHeight: 9 },
+            { key: 'inner', side: -1, desiredY: 20, halfHeight: 9 },
+            { key: 'below', side: 1, desiredY: 60, halfHeight: 9 },
+        ];
+        const ys = ticketPlanDeoverlappedYs(45, 9, placements);
+        expect(ys.get('inner')).toBe(20); // nearest row, already clear of the entry: untouched
+        expect(ys.get('outer')).toBe(1); // pushed 1px beyond the inner row (edge 11 → bottom edge 10)
+        expect(ys.get('below')).toBe(64); // pushed 1px below the entry row
     });
 
     it('direction is purely geometric — the same tool reads SHORT when the target is below the entry', () => {
@@ -213,6 +422,9 @@ describe('drawings/position tools', () => {
 
     it('round-trips risk settings, display toggles, zone colors + text styling through serialize', () => {
         const d = createDrawing('position', { paneId: 'price', anchors: [{ time: 0, price: 50 }, { time: 5 * HR, price: 40 }, { time: 10 * HR, price: 70 }] })! as PositionTool;
+        d.dragHandlesOnly = true;
+        d.priceLinePrice = 55;
+        d.plannedQuantity = 2;
         expect(d.profitColor).toBe('#0ecb81');
         expect(d.lossColor).toBe('#f6465d');
         d.applySettings({
@@ -236,6 +448,9 @@ describe('drawings/position tools', () => {
         expect(round.showLossSize).toBe(false);
         expect(round.profitColor).toBe('#00ff00');
         expect(round.lossColor).toBe('#ff0000');
+        expect(round.dragHandlesOnly).toBe(true);
+        expect(round.priceLinePrice).toBe(55);
+        expect(round.plannedQuantity).toBe(2);
         expect(round.text?.color).toBe('#ffcc00');
         expect(round.text?.size).toBe('large');
         expect(a.type).toBe('position');

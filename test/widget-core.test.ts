@@ -7,7 +7,7 @@ import { indicatorLedger, resolveIndicators } from '../src/widget/indicators';
 import { fmtPrice, fmtChange, decimalsFor } from '../src/widget/format';
 import { tzMenuLabel, tzButtonLabel, resolveTimezone, timezoneMenuRows, EXCHANGE_TIMEZONE, TIMEZONES } from '../src/widget/timezones';
 import { priceStyleLabel } from '../src/widget/topbar';
-import { RANGE_PRESETS } from '../src/widget/bottombar';
+import { RANGE_PRESETS, rangePresetForTimeframe } from '../src/widget/bottombar';
 import { filterSymbols } from '../src/widget/symbol-picker';
 import { registerSymbolRanking, symbolRanking, type SymbolRankingHook } from '../src/widget/contributions';
 import { zoomTarget, followStep } from '../src/widget/glide';
@@ -577,7 +577,7 @@ describe('widget attachments (per-widget contributed behavior)', () => {
 
 describe('range chips: timeframe + fetch depth per window', () => {
     const MIN = 60_000;
-    const TF_MS: Record<string, number> = { '1': MIN, '5': 5 * MIN, '30': 30 * MIN, '60': 60 * MIN, '240': 240 * MIN, D: 1440 * MIN, W: 7 * 1440 * MIN };
+    const TF_MS: Record<string, number> = { '1': MIN, '5': 5 * MIN, '15': 15 * MIN, '30': 30 * MIN, '60': 60 * MIN, '240': 240 * MIN, D: 1440 * MIN, W: 7 * 1440 * MIN };
     const SPAN_DAYS: Record<string, number> = { '1D': 1, '7D': 7, '1M': 30, '3M': 90, '6M': 180, YTD: 366, '1Y': 365, '5Y': 5 * 365 };
 
     it('exposes the reference chip set, finest bars on the shortest range', () => {
@@ -593,6 +593,22 @@ describe('range chips: timeframe + fetch depth per window', () => {
             expect(r.bars).toBeGreaterThanOrEqual(needed);
             expect(r.bars).toBeLessThan(needed * 2); // …without fetching absurd depth
         }
+    });
+
+    it('keeps ICT review intervals for a month and requests enough history at each', () => {
+        const month = RANGE_PRESETS.find(({ id }) => id === '1M')!;
+        for (const timeframe of ['15', '30', '60']) {
+            const resolved = rangePresetForTimeframe(month, timeframe);
+            const needed = (30 * 1440 * MIN) / TF_MS[timeframe]!;
+            expect(resolved).toMatchObject({ id: '1M', preset: '1M', tf: timeframe });
+            expect(resolved.bars).toBeGreaterThanOrEqual(needed);
+            expect(resolved.bars).toBeLessThan(needed * 1.1);
+        }
+    });
+
+    it('keeps the standard 1M timeframe mapping outside ICT review intervals', () => {
+        const month = RANGE_PRESETS.find(({ id }) => id === '1M')!;
+        expect(rangePresetForTimeframe(month, '5')).toBe(month);
     });
 });
 

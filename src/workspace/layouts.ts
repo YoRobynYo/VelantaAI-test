@@ -97,8 +97,24 @@ export function registerBuiltinLayouts(): void {
     registerLayout({ id: '1', label: msg('workspace.layout.single', 'Single'), cols: [1], rows: [1], cells: slots(1) });
     registerLayout({ id: '2h', label: msg('workspace.layout.sideBySide', '2 side by side'), cols: [1, 1], rows: [1], cells: slots(2) });
     registerLayout({ id: '2v', label: msg('workspace.layout.stacked', '2 stacked'), cols: [1], rows: [1, 1], cells: slots(2) });
+    registerLayout({ id: '3', label: msg('workspace.layout.grid3', '3 screens'), cols: [1, 1], rows: [1, 1], areas: ['main a', 'main b'], cells: [{ id: 'c1', area: 'main' }, { id: 'c2', area: 'a' }, { id: 'c3', area: 'b' }] });
     registerLayout({ id: '4', label: msg('workspace.layout.grid4', '4 grid'), cols: [1, 1], rows: [1, 1], cells: slots(4) });
     registerLayout({ id: '8', label: msg('workspace.layout.grid8', '8 grid'), cols: [1, 1, 1, 1], rows: [1, 1], cells: slots(8) });
+}
+
+/**
+ * The screen-count choices the layout menu offers — 1, 2, 3, then 4 screens, in that
+ * order. The count is the offer (what the user asked for); the arrangement is the
+ * familiar one for each count: one full chart, two side by side, one tall chart
+ * beside two stacked, and the 2×2 grid. More counts can join this list later; the
+ * menu renders whatever is here, each with its own arrangement glyph. Pure — pickers
+ * read it live, like the registry.
+ */
+export function screenChoices(i18n?: Translator | null): LayoutDefinition[] {
+    return ['1', '2h', '3', '4'].flatMap((id) => {
+        const def = layoutDefinition(id, i18n);
+        return def ? [def] : [];
+    });
 }
 
 // ── dynamic layouts (the topbar's grid picker) ──────────────────────────────
@@ -218,10 +234,12 @@ function glyphStops(weights: readonly number[], n: number): number[] {
 }
 
 /**
- * A 16px line glyph of a layout's cell arrangement (`<svg>` markup) — PURE. The frame
- * is the whole grid; a seam is drawn only where two neighboring tracks hold DIFFERENT
- * slots (the {@link occupancyGrid} rule the splitters follow), so a cell spanning
- * several tracks reads as one. Seams sit at the declared track weights.
+ * A 16px multi-screen glyph of a layout's cell arrangement (`<svg>` markup) — PURE.
+ * A bold frame holds the grid; a seam is drawn only where two neighboring tracks hold
+ * DIFFERENT slots (the {@link occupancyGrid} rule the splitters follow), so a cell
+ * spanning several tracks reads as one screen. One screen reads as `[ ]`; four
+ * screens as a 2×2 grid. Seams sit at the declared track weights. Clicking the
+ * button still opens the layout picker menu.
  */
 export function layoutGlyph(def: LayoutDefinition): string {
     const grid = occupancyGrid(def);
@@ -253,8 +271,10 @@ export function layoutGlyph(def: LayoutDefinition): string {
             }
         }
     }
-    const frame = `<rect x="${GLYPH_MIN}" y="${GLYPH_MIN}" width="${GLYPH_SPAN}" height="${GLYPH_SPAN}" rx="1.5"/>`;
-    return svg16(seams.length > 0 ? `${frame}<path d="${seams.join('')}"/>` : frame);
+    // Bold outline so the multi-screen mark stays crisp at button size (filled
+    // panes merge into a blob at 16px).
+    const frame = `<rect x="${GLYPH_MIN}" y="${GLYPH_MIN}" width="${GLYPH_SPAN}" height="${GLYPH_SPAN}" rx="1.5" fill="none" stroke-width="1.7"/>`;
+    return svg16(seams.length > 0 ? `${frame}<path d="${seams.join('')}" fill="none" stroke-width="1.7"/>` : frame);
 }
 
 /** Inline styles for the grid container + each cell — PURE (the workspace applies them). */

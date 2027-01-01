@@ -105,6 +105,10 @@ export class PanelDock {
                 ...(desc.header ? { header: desc.header } : {}),
                 ...(this.deps.i18n ? { i18n: this.deps.i18n } : {}),
             });
+            if (desc.placement === 'leading') {
+                panel.el.dataset.placement = 'leading';
+                panel.el.style.order = '-1';
+            }
             const entry: Entry = {
                 id: desc.id,
                 title: desc.title,
@@ -159,7 +163,12 @@ export class PanelDock {
     /** The docked panels in dock order — what a non-topbar chrome (the mobile
      *  three-dots drawer) lists so every panel stays reachable there too. */
     list(): ReadonlyArray<SidePanelButton> {
-        return this.entries.map((e) => ({ id: e.id, title: textOf(this.deps.i18n, e.title), icon: e.icon }));
+        return this.entries.map((e) => ({
+            id: e.id,
+            title: textOf(this.deps.i18n, e.title),
+            icon: e.icon,
+            ...(e.desc?.showInSidebar === false ? { showInSidebar: false } : {}),
+        }));
     }
 
     /** The dock as plugins read it ({@link WidgetContext.panels}). */
